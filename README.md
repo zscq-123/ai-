@@ -1,32 +1,26 @@
 # NOVA AI 客服
 
-当前仓库默认只启动和构建 NOVA AI 客服工作台与 Python AI 服务。客服的商城入口与签名业务
-接入指向 `https://154.36.185.46:18083` 上的 CHUNG YIP 健康产品商城；本地消费者商城、卖家中心
-和 Spring Boot 交易后端源码仍然保留，但不再进入默认入口、构建任务或生产 Compose。
+本仓库包含 NOVA AI 客服工作台与 Python AI 服务。客服通过签名接口连接 CHUNG YIP
+线上商城；旧版 NOVA 消费者商城、卖家中心和 Spring Boot 交易服务已从仓库移除。
 
 ## 工程结构
 
 ```text
 apps/admin                 React + Vite AI 客服工作台
-apps/storefront            Next.js 消费者商城（暂时停用）
-apps/seller-center         React + Vite 卖家中心（暂时停用）
-services/commerce-api      Spring Boot 交易核心（暂时停用）
 services/ai-service        Python + FastAPI AI 客服
-public/brand               品牌和 Image 2.5 概念资产
+packages                   工作台共用样式与图标
+public/brand               品牌资产
 docs                       架构与开发文档
 ```
 
-Java 服务按业务模块拆包，每个模块内部使用 `api / application / domain / infrastructure` 分层。Python 客服使用相同的依赖方向，具体规则见 [架构说明](docs/ARCHITECTURE.md)。
+Python 客服按 `api / application / domain / infrastructure` 分层，具体规则见 [架构说明](docs/ARCHITECTURE.md)。
 
 ## 本地启动
 
 1. 复制 `.env.example` 为 `.env`。
-2. 执行 `make infra-up` 启动 PostgreSQL、Redis 和 RabbitMQ；需要本地对象存储时再执行 `make storage-up`。
+2. 需要持久保存 AI 对话时，执行 `make infra-up` 启动 PostgreSQL。
 3. 执行 `pnpm install && pnpm dev` 启动 AI 客服工作台，根路径会直接进入客服界面。
 4. 安装 AI 服务依赖后执行 `uvicorn ai_service.main:app --app-dir services/ai-service/src --reload`。
-
-如需单独调试历史 NOVA 商城源码，可直接使用 `pnpm --filter storefront dev` 或
-`pnpm --filter seller-center dev`；生产 Compose 不包含这些服务。
 
 ## DeepSeek 客服
 
@@ -70,24 +64,6 @@ AI_BUZUD_INTEGRATION_SECRET=replace_with_a_distinct_32_byte_secret
 
 生产 Compose 只包含 AI 服务和客服管理台，不启动本地商城或本地交易数据库。
 
-### 历史 NOVA 实时客服工具（默认停用）
-
-AI 客服通过 Commerce API 的只读内部接口获取实时库存、当前用户订单、物流和支付状态，
-不直接连接商城数据库。为两个服务配置同一个独立密钥：
-
-```bash
-COMMERCE_SUPPORT_TOOL_SECRET=replace_with_a_different_32_char_secret
-AI_COMMERCE_TOOL_SECRET=replace_with_a_different_32_char_secret
-```
-
-商城前台只把服务端校验后的客户 ID，以及当前商户、商品和 SKU 上下文签名后交给 AI 服务；
-订单、物流和支付查询始终限制在当前客户，传入商户时再增加商户范围。库存引用使用
-`inventory://`，订单、物流和支付分别使用 `order://`、`logistics://`、`payment-status://`。
-
-商户记录真实运单使用 `PUT /api/seller/{merchantId}/orders/{orderNo}/shipment`，需要该商户的
-SELLER/ADMIN 身份。迁移 `V17__order_shipments.sql` 会创建标准运单表；未写入运单时，客服只能说明
-当前订单是否已发货，不能编造承运商、单号或物流节点。
-
 客服的表达方式由 `services/ai-service/src/ai_service/prompts/library.py` 中的场景话术卡统一约束：
 运行时按意图自动选择话术卡，把表达规范、禁忌与范例注入提示词，再叠加检索到的知识。
 话术手册见 [话术手册](docs/话术手册.md)；修改话术后执行 `make scripts` 重新导出。
@@ -113,7 +89,7 @@ SELLER/ADMIN 身份。迁移 `V17__order_shipments.sql` 会创建标准运单表
 
 ## 质量验证与部署
 
-执行 `make verify` 可一次完成前端 lint、类型检查、生产构建、Storybook、Java 测试与打包、Python 静态检查与测试，以及生产 Compose 配置校验。
+执行 `make verify` 可一次完成前端 lint、类型检查、生产构建、Storybook、Python 静态检查与测试，以及生产 Compose 配置校验。
 
 客服对话质量用 `make eval` 回归（需先启动 ai-service）：逐条检查意图、风控门禁、引用、语气与长度，并生成 [评测报告](docs/评测报告.md)。
 
