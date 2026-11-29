@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Button as FluentButton, Switch } from '@fluentui/react-components'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
+import { handleTabKeyDown } from './tabKeyboard'
 
 export function Button({
   children,
@@ -88,6 +89,6 @@ export function Tabs({
   className?: string
   label?: string
 }) {
-  return <div className={`nc-stable-tabs ${className}`.trim()} role="tablist" aria-label={label}>{items.map(item => <button type="button" role="tab" aria-selected={value === item.id} className={value === item.id ? 'active' : ''} key={item.id} onClick={() => onChange(item.id)}><span className="nc-stable-tab-label">{item.label}</span>{item.count !== undefined && <span className="nc-stable-tab-count">{item.count}</span>}</button>)}</div>
+  return <div className={`nc-stable-tabs ${className}`.trim()} role="tablist" aria-label={label}>{items.map(item => <button type="button" role="tab" aria-selected={value === item.id} tabIndex={value === item.id ? 0 : -1} className={value === item.id ? 'active' : ''} key={item.id} onClick={() => onChange(item.id)} onKeyDown={event => handleTabKeyDown(event, items, value, onChange)}><span className="nc-stable-tab-label">{item.label}</span>{item.count !== undefined && <span className="nc-stable-tab-count">{item.count}</span>}</button>)}</div>
 }
 

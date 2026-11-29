@@ -108,7 +108,7 @@ export default function AnalyticsPage({ stores, scope, query, onSelectStore, onC
   }
 
   return <div className="nc-analytics">
-    <div className="nc-page-title"><div><h1>数据中心</h1><p>查看店铺经营、客服与评价表现，支持按周期与店铺对比。</p></div><button className="nc-btn primary" disabled={!hasData} onClick={downloadReport}><Icon name="file" size={16} />导出报表</button></div>
+    <div className="nc-page-title"><div><h1>数据中心</h1><p>查看店铺经营、客服与评价表现，支持按周期与店铺对比。</p></div><button className="nc-btn primary" disabled={!hasData} title={hasData ? '导出当前筛选的报表' : '当前筛选没有统计数据，无法导出报表'} onClick={downloadReport}><Icon name="file" size={16} />导出报表</button></div>
     <div className="nc-analytics-toolbar">
       <div className="nc-analytics-categories" role="group" aria-label="分析类型">{([...(Object.keys(categoryNames) as AnalyticsCategory[]), 'performance' as const]).map(key => <button key={key} aria-pressed={view === key} className={view === key ? 'active' : ''} onClick={() => chooseCategory(key)}>{key === 'performance' ? '客服绩效' : categoryNames[key]}</button>)}</div>
       <div className="nc-analytics-range"><select aria-label="分析时间范围" value={preset} onChange={e => choosePreset(e.target.value)}><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义日期</option></select><span>{start.replaceAll('-', '/')} – {end.replaceAll('-', '/')}</span></div>

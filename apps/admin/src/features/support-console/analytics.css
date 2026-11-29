@@ -109,3 +109,6 @@
 .nc-analytics-empty>button{margin-top:12px;padding:4px 0;border:0;background:transparent;color:#18181b;font-size:12px;font-weight:700}
 .nc-analytics-empty>button:hover{text-decoration:underline}
 .nc-store-actions .nc-text-button{color:#1f2329}
+@media(min-width:801px) and (max-width:1200px){
+  .nc-app .nc-analytics-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

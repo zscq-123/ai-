@@ -1714,13 +1714,32 @@
 .nc-app .nc-review-layout .nc-review-list:only-child{grid-column:1/-1;width:100%}
 .nc-app .nc-main.is-duoke .nc-content{max-width:1440px;margin-inline:auto}
 .nc-app .nc-main.is-duoke .nc-bubble-wrap{width:max-content;max-width:min(78%,640px)}
+.nc-app .nc-main.is-duoke .nc-review-card.selected{border-color:#18181b;box-shadow:inset 2px 0 0 #18181b}
+.nc-app .nc-main.is-duoke .nc-business-tabs button.active{color:#18181b}
+.nc-app .nc-main.is-duoke .nc-business-tabs button.active::after{background:#18181b}
+.nc-app .nc-main.is-duoke .nc-provider{border-color:#e5e6eb;background:#f6f8fb;color:#4e5969}
+.nc-app .nc-main.is-duoke .nc-store-actions .nc-text-button{color:#1f2329}
+@media(min-width:1600px){
+  .nc-app .nc-main.is-duoke .nc-page-title h1{font-size:20px}
+}
+.nc-app .nc-main :is(input,textarea,select):focus-visible,
+.nc-app .nc-main .nc-store-select select:focus-visible,
+.nc-app .nc-main .nc-global-search input:focus-visible,
+.nc-app .nc-main .nc-workbench-search input:focus-visible,
+.nc-app .nc-main .nc-composer textarea:focus-visible,
+.nc-app .nc-dialog :is(input,textarea,select):focus-visible{outline:2px solid #18181b;outline-offset:2px}
 @media(min-width:601px) and (max-width:800px){
   .nc-app .nc-topbar{padding-inline:12px}
   .nc-app .nc-top-actions{gap:8px;min-width:0}
   .nc-app .nc-topbar .nc-global-search{width:118px}
   .nc-app .nc-store-select select{max-width:125px}
 }
+@media(min-width:801px) and (max-width:1200px){
+  .nc-app .nc-main.is-duoke .nc-inbox-layout{grid-template-columns:250px minmax(0,1fr)}
+  .nc-app .nc-main.is-duoke .nc-business-panel{grid-column:1/-1;border-top:1px solid #e5e6eb;border-left:0}
+}
 @media(max-width:600px){
+  .nc-app .nc-main.is-duoke .nc-analytics-metric strong{font-size:20px}
   .nc-app .nc-main.is-duoke .nc-conversation-body{min-height:auto}
   .nc-app .nc-conversation-header>.nc-avatar,.nc-app .nc-conversation-header>div:not(.nc-conversation-actions){display:none}
   .nc-app .nc-main.is-duoke .nc-bubble-wrap{max-width:90%}

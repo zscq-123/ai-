@@ -61,7 +61,7 @@ export function metricValue(t: Totals, key: MetricKey): number | null {
   }
 }
 export function formatMetric(value: number | null, metric: Metric) {
-  if (value === null) return '—'
+  if (value === null) return '暂无数据'
   if (metric.kind === 'money') return `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   if (metric.kind === 'percent') return `${value.toFixed(1)}%`
   if (metric.kind === 'seconds') return `${value.toFixed(1)} 秒`
