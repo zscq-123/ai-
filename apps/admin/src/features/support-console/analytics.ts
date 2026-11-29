@@ -79,7 +79,7 @@ export function metricChange(current: number | null, previous: number | null, me
 }
 
 export const analyticsRecords: DailyRecord[] = datesBetween('2026-09-01', analyticsDate).flatMap((date, day) =>
-  ['s1', 's2', 's3', 's4'].map((storeId, store) => {
+  ['chungyip', 'nova-sg-shopify', 'nova-my-lazada', 'nova-th-tiktok'].map((storeId, store) => {
     const variation = (day * 17 + store * 23) % 19
     const growth = 1 + day / 500
     const eventLift = date >= '2026-11-09' && date <= '2026-11-11' ? 1.48 : 1
