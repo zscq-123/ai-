@@ -1181,12 +1181,26 @@
 /* Final specificity bridge for the legacy Duoke layout layer. */
 .nc-app .nc-main.is-duoke,.nc-app .nc-main.is-workbench{background:#f7f8f9!important}
 .nc-app .nc-main.is-duoke .nc-page-title{
-  border-color:#e5e6eb;
-  background:#fff;
-  box-shadow:0 1px 3px rgba(0,0,0,.04);
+  display:flex;
+  align-items:center;
+  gap:12px;
+  height:52px;
+  min-height:0;
+  max-height:56px;
+  margin:0 0 16px;
+  padding:0 2px;
+  overflow:visible;
+  border:0;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
 }
+.nc-app .nc-main.is-duoke .nc-page-title>div:first-child{display:flex;align-items:center;gap:12px;min-width:0;flex:1}
 .nc-app .nc-main.is-duoke .nc-page-title h1,.nc-app .nc-main.is-duoke .nc-panel-heading h2{color:#1f2329}
-.nc-app .nc-main.is-duoke .nc-page-title p{color:#5f6b7a}
+.nc-app .nc-main.is-duoke .nc-page-title h1{flex:none;font-size:16px;line-height:24px;white-space:nowrap}
+.nc-app .nc-main.is-duoke .nc-page-title p{min-width:0;margin:0;overflow:hidden;color:#5f6b7a;font-size:12px;line-height:20px;text-overflow:ellipsis;white-space:nowrap}
+.nc-app .nc-main.is-duoke .nc-page-title .nc-actions{display:flex;flex:none;align-items:center;margin-left:auto}
+.nc-app .nc-main.is-duoke .nc-page-title>.nc-btn{flex:none;margin-left:auto}
 .nc-app .nc-main.is-duoke .nc-btn.primary{
   border-color:#18181b!important;
   background:#18181b!important;
