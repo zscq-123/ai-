@@ -1468,6 +1468,8 @@
 .nc-field-label{color:#4e5969;font-size:12px;font-weight:600}
 .nc-field-label input,.nc-field-label select,.nc-field-label textarea{margin-top:8px;font-weight:400}
 .nc-field-label textarea{min-height:128px;resize:vertical}
+.nc-field-check{display:flex;align-items:center;gap:8px;margin:14px 0 0;color:#4e5969;font-size:12px;font-weight:600;cursor:pointer}
+.nc-field-check input{width:15px;height:15px;margin:0;padding:0;flex:none;accent-color:#18181b}
 
 .nc-app .nc-topbar .nc-global-search,
 .nc-app .nc-workbench-search{
@@ -1691,3 +1693,7 @@
     min-width:92px;
   }
 }
+.nc-refresh-error{display:flex;align-items:center;gap:10px;margin-bottom:16px;padding:11px 14px;border:1px solid #e7b9aa;border-radius:8px;background:#fff5f1;color:#8b392a;font-size:12px}
+.nc-refresh-error span{flex:1}
+.nc-refresh-error button{border:1px solid currentColor;border-radius:6px;background:transparent;color:inherit;padding:5px 10px;white-space:nowrap;cursor:pointer}
+.nc-refresh-error button:hover{background:#ffe7dd}

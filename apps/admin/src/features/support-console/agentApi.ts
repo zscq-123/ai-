@@ -30,7 +30,7 @@ export type AgentDraft = {
   cost_mode: AgentCostMode
 }
 
-const aiServiceUrl = (import.meta.env.VITE_AI_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+const aiServiceUrl = (import.meta.env.VITE_AI_SERVICE_URL || '/api/ai').replace(/\/$/, '')
 
 async function payload<T>(response: Response, fallback: string): Promise<T> {
   const body = await response.json().catch(() => null) as { detail?: string } | T | null
@@ -42,7 +42,7 @@ async function payload<T>(response: Response, fallback: string): Promise<T> {
 
 export async function getAgentConfiguration(): Promise<AgentConfiguration> {
   const response = await fetch(`${aiServiceUrl}/v1/agent/settings`)
-  return payload<AgentConfiguration>(response, '无法读取后端 Agent 配置。')
+  return payload<AgentConfiguration>(response, '无法读取 Agent 配置。')
 }
 
 export async function updateAgentConfiguration(
@@ -53,7 +53,7 @@ export async function updateAgentConfiguration(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(values),
   })
-  return payload<AgentConfiguration>(response, '后端 Agent 配置保存失败。')
+  return payload<AgentConfiguration>(response, 'Agent 配置保存失败。')
 }
 
 export async function updateAgentSkill(
@@ -88,5 +88,5 @@ export async function generateAgentDraft(values: {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(values),
   })
-  return payload<AgentDraft>(response, '后端 Agent 暂时无法生成回复建议。')
+  return payload<AgentDraft>(response, '暂时无法生成回复建议。')
 }

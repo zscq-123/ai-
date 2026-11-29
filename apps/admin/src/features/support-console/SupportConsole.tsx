@@ -1,70 +1,47 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { FormEvent, ReactNode } from 'react'
-import { Button as FluentButton, Switch } from '@fluentui/react-components'
+import { useEffect, useRef, useState } from 'react'
+import type { FormEvent } from 'react'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
-import { initialState, normalizeStoreId, pageNames, readState, storageKey } from './data'
-import type { Mailbox, Message, Page, Review, State, Store } from './data'
+import { initialState, pageNames, readState, storageKey } from './data'
+import type { Message, Page, Review, State, Store } from './data'
 import './support-console.css'
 import AnalyticsPage from './AnalyticsPage'
 import { createAgentSkill, generateAgentDraft, getAgentConfiguration, updateAgentConfiguration, updateAgentSkill } from './agentApi'
 import type { AgentConfiguration, AgentCostMode, AgentSkill, AgentTone } from './agentApi'
-import { getLocalMailboxAccounts, getLocalMailboxConversations, getStorefrontConversations, publishLocalMailboxAccounts, publishLocalMailboxConversations, sendQQMailboxReply, sendStorefrontConversationReply, syncQQMailbox, testQQMailbox, updateStorefrontHandoff } from './mailboxApi'
-import type { LocalMailboxAccount, LocalMailboxConversation, QQSyncedMessage, StorefrontConversation } from './mailboxApi'
+import { disableHostedMailbox, enableHostedMailbox, getConsoleSnapshot, publishLocalMailboxAccounts, publishLocalMailboxConversations, sendQQMailboxReply, sendStorefrontConversationReply, syncQQMailbox, testQQMailbox, updateConsoleConversationState, updateStorefrontHandoff } from './mailboxApi'
+import type { HostedMailbox, QQSyncedMessage } from './mailboxApi'
 import { getConnectedKnowledge, getKnowledgeDocument, getKnowledgeDocuments, setKnowledgeDocumentEnabled, uploadKnowledgeDocument } from './knowledgeApi'
 import type { ConnectedKnowledgeItem, KnowledgeCategory, KnowledgeDocument } from './knowledgeApi'
+import {
+  localMailboxAccount,
+  localMailboxConversation,
+  mailboxMessage,
+  sharedMailboxAccount,
+  sharedMailboxMessage,
+  sharedStorefrontConversation,
+} from './mailboxAdapters'
+import {
+  Avatar,
+  Badge,
+  Button,
+  Empty,
+  ModuleStats,
+  PageTitle,
+  Platform,
+  Tabs,
+  Toggle,
+} from './supportConsoleShared'
+import { ConsoleContext, useConsole } from './supportConsoleContext'
+import type { MailboxSession, Modal } from './supportConsoleContext'
+import {
+  createId as uid,
+  currentTime as now,
+  storeMatchesScope as storeMatch,
+} from './supportConsoleUtils'
 
-type Modal = { type: 'store' | 'mail' | 'settings' | 'help' } | { type: 'detail' | 'mail-sync'; id: string }
-type MailboxSession = { email: string; storeId: string; lastUid: number; active: boolean; lastSync?: string; error?: string }
-type ConsoleContext = { data: State; update: (fn: (s: State) => State) => void; notify: (text: string) => void; navigate: (p: Page) => void; scope: string; query: string; open: (m: Modal) => void; messageId: string; inspectStore: (id: string) => void; openMessage: (id: string) => void; mailboxSessions: Record<string, MailboxSession>; startMailboxSync: (mailboxId: string, email: string, storeId: string, authorizationCode: string, lastUid: number) => void; stopMailboxSync: (mailboxId: string) => void; syncMailboxNow: (mailboxId: string) => Promise<void>; sendMailboxReply: (message: Message, text: string) => Promise<void> }
-const Context = createContext<ConsoleContext>(null!)
-const useConsole = () => useContext(Context)
-const uid = () => crypto.randomUUID()
-const now = () => new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' })
-function Button({ children, icon, onClick, primary = false, className = '', disabled = false, type = 'button' }: { children?: ReactNode; icon?: IconName; onClick?: () => void; primary?: boolean; className?: string; disabled?: boolean; type?: 'button' | 'submit' }) {
-  return <FluentButton type={type} appearance={primary ? 'primary' : 'secondary'} className={`nc-btn ${primary ? 'primary' : ''} ${className}`} icon={icon ? <Icon name={icon} size={16} /> : undefined} onClick={onClick} disabled={disabled}>{children}</FluentButton>
-}
-function Badge({ children, tone = 'green' }: { children: ReactNode; tone?: string }) { return <span className={`nc-badge ${tone}`}><i />{children}</span> }
-function Avatar({ text, color = 'green' }: { text: string; color?: string }) { return <span className={`nc-avatar ${color}`}>{text}</span> }
-function Platform({ platform, color, small = false }: { platform: string; color: string; small?: boolean }) { return <span className={`nc-platform ${color} ${small ? 'small' : ''}`}>{platform === 'Shopify' ? <span className="shopify-letter">S</span> : platform === 'Lazada' ? 'L' : platform === 'TikTok Shop' ? '♪' : <Icon name="store" size={small ? 17 : 23} />}</span> }
-function Toggle({ value, onChange, label }: { value: boolean; onChange: () => void; label: string }) { return <Switch className="nc-toggle" checked={value} aria-label={label} onChange={() => onChange()} /> }
-function Empty({ title = '暂无匹配内容', text = '没有符合条件的内容，试试调整筛选条件。' }: { title?: string; text?: string }) { return <div className="nc-empty"><span><Icon name="inbox" size={28} /></span><h3>{title}</h3><p>{text}</p></div> }
-function PageTitle({ title, subtitle, children }: { title: string; subtitle?: string; children?: ReactNode }) { return <div className="nc-page-title"><div><h1>{title}</h1>{subtitle && <p>{subtitle}</p>}</div><div className="nc-actions">{children}</div></div> }
-function ModuleStats({ items }: { items: { label: string; value: string | number; hint: string; icon: IconName; tone?: string }[] }) { return <section className="nc-module-stats" aria-label="模块概览">{items.map(item => <div className={`nc-module-stat ${item.tone || ''}`} key={item.label}><span><Icon name={item.icon} size={18} /></span><div><small>{item.label}</small><strong>{item.value}</strong><p>{item.hint}</p></div></div>)}</section> }
-function Tabs({ items, value, onChange, className = '', label = '页面筛选' }: { items: { id: string; label: string; count?: number }[]; value: string; onChange: (s: string) => void; className?: string; label?: string }) {
-  return <div className={`nc-stable-tabs ${className}`.trim()} role="tablist" aria-label={label}>{items.map(item => <button type="button" role="tab" aria-selected={value === item.id} className={value === item.id ? 'active' : ''} key={item.id} onClick={() => onChange(item.id)}><span className="nc-stable-tab-label">{item.label}</span>{item.count !== undefined && <span className="nc-stable-tab-count">{item.count}</span>}</button>)}</div>
-}
-function storeMatch(storeId: string, scope: string) { return scope === 'all' || storeId === scope }
-
-function mailboxMessage(item: QQSyncedMessage, storeId: string, mailboxId: string): Message {
-  const received = item.received_at ? new Date(item.received_at) : new Date()
-  const validDate = !Number.isNaN(received.getTime())
-  const time = validDate ? received.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' }) : now()
-  const body = item.text.trim() || '（邮件正文为空）'
-  const name = item.sender_name || item.sender_email || 'QQ 邮箱客户'
-  const initials = [...name].slice(0, 2).join('').toUpperCase()
-  return { id: `qq-${mailboxId}-${item.uid}`, name, initials, storeId, channel: 'email', subject: item.subject || '（无主题）', preview: body.slice(0, 120), time, unread: true, urgent: false, status: 'open', color: 'blue', mailboxId, mailboxUid: item.uid, senderEmail: item.sender_email, sourceMessageId: item.message_id, messages: [{ role: 'customer', text: body, time }] }
-}
-
-function sharedMailboxMessage(item: LocalMailboxConversation): Message {
-  return { id: item.id, name: item.name, initials: item.initials, storeId: normalizeStoreId(item.store_id), channel: 'email', subject: item.subject, preview: item.preview, time: item.time, unread: item.unread, urgent: item.urgent, status: 'open', color: item.color, mailboxId: item.mailbox_id || undefined, mailboxUid: item.mailbox_uid || undefined, senderEmail: item.sender_email || undefined, sourceMessageId: item.message_id || undefined, messages: [{ role: 'customer', text: item.text, time: item.time }] }
-}
-
-function sharedStorefrontConversation(item: StorefrontConversation): Message {
-  return { id: item.id, name: item.name, initials: item.initials, storeId: normalizeStoreId(item.store_id), channel: 'chat', subject: item.subject, preview: item.preview, time: item.time, unread: item.unread, urgent: item.urgent, status: item.status, color: item.color, handoffStatus: item.handoff_status, assignedTo: item.assigned_to || undefined, messages: item.messages }
-}
-
-function localMailboxConversation(message: Message): LocalMailboxConversation {
-  return { id: message.id, name: message.name, initials: message.initials, store_id: message.storeId, subject: message.subject, preview: message.preview, time: message.time, unread: message.unread, urgent: message.urgent, color: message.color, text: message.messages.find(item => item.role === 'customer')?.text ?? message.preview, mailbox_id: message.mailboxId, mailbox_uid: message.mailboxUid, sender_email: message.senderEmail, message_id: message.sourceMessageId }
-}
-
-function localMailboxAccount(mailbox: Mailbox): LocalMailboxAccount {
-  return { id: mailbox.id, email: mailbox.email, provider: mailbox.provider, store_id: mailbox.storeId, enabled: mailbox.enabled, connection: 'imap-verified', messages: mailbox.messages ?? 0, unread: mailbox.unread ?? 0, last_uid: mailbox.lastUid ?? 0 }
-}
-
-function sharedMailboxAccount(account: LocalMailboxAccount): Mailbox {
-  return { id: account.id, email: account.email, provider: account.provider, storeId: normalizeStoreId(account.store_id), enabled: account.enabled, connection: account.connection, messages: account.messages, unread: account.unread, lastUid: account.last_uid }
-}
+// 后端 scan_latest 的上限是 20 封，补导一次最多导入这么多历史邮件。
+const BACKFILL_LIMIT = 20
+const isRealConversation = (id: string) => id.startsWith('qq-') || id.startsWith('storefront-')
 
 export default function SupportConsole() {
   const [data, setData] = useState<State>(readState)
@@ -82,12 +59,59 @@ export default function SupportConsole() {
   const mailboxSessionRef = useRef<Record<string, MailboxSession>>({})
   const mailboxSyncLocks = useRef(new Set<string>())
   const [mailboxSessions, setMailboxSessions] = useState<Record<string, MailboxSession>>({})
+  const [hostedMailboxes, setHostedMailboxes] = useState<Record<string, HostedMailbox>>({})
+  const [serverHydrated, setServerHydrated] = useState(false)
+  const [refreshError, setRefreshError] = useState('')
+  const [refreshNonce, setRefreshNonce] = useState(0)
   const notify = (text: string) => { setToast(text); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 4200) }
   const navigate = (p: Page) => { setPage(p); window.history.pushState(null, '', `#${p}`); setQuery(''); setMobile(false) }
   const updateMailboxSessions = (fn: (current: Record<string, MailboxSession>) => Record<string, MailboxSession>) => {
     const next = fn(mailboxSessionRef.current)
     mailboxSessionRef.current = next
     setMailboxSessions(next)
+  }
+  // 把一批 QQ 邮件并入会话列表：按 id 去重、只统计真正新增的邮件，水位只前进不回退。
+  const mergeMailboxMessages = (current: State, mailboxId: string, storeId: string, items: QQSyncedMessage[], lastUid: number) => {
+    const known = new Set(current.messages.map(message => message.id))
+    const incoming = items.map(item => mailboxMessage(item, storeId, mailboxId)).reverse()
+    const fresh = incoming.filter(message => !known.has(message.id))
+    const state: State = {
+      ...current,
+      messages: fresh.length ? [...fresh, ...current.messages] : current.messages,
+      mailboxes: current.mailboxes.map(mailbox => mailbox.id === mailboxId ? {
+        ...mailbox,
+        enabled: true,
+        lastUid: Math.max(mailbox.lastUid ?? 0, lastUid),
+        messages: (mailbox.messages ?? 0) + fresh.length,
+        unread: (mailbox.unread ?? 0) + fresh.length,
+      } : mailbox),
+    }
+    return { state, added: fresh.length, fresh }
+  }
+  const importMailboxMessages = (mailboxId: string, storeId: string, items: QQSyncedMessage[], lastUid: number) => {
+    const preview = mergeMailboxMessages(dataRef.current, mailboxId, storeId, items, lastUid)
+    setData(current => mergeMailboxMessages(current, mailboxId, storeId, items, lastUid).state)
+    return preview
+  }
+  // 补导：忽略水位，直接取收件箱最新的 BACKFILL_LIMIT 封，用于接入已有邮箱。
+  const importMailboxBacklog = async (mailboxId: string, email: string, storeId: string, authorizationCode: string) => {
+    const result = await syncQQMailbox(email, authorizationCode, 0, mailboxId, storeId, BACKFILL_LIMIT)
+    const { added } = importMailboxMessages(mailboxId, storeId, result.messages, result.last_uid)
+    return { added, lastUid: result.last_uid }
+  }
+  // 继续补导更早的邮件：以当前已导入的最小 UID 为界往前翻一页。
+  const importOlderMailboxMessages = async (mailboxId: string) => {
+    const session = mailboxSessionRef.current[mailboxId]
+    const authorizationCode = mailboxSecrets.current[mailboxId]
+    if (!session?.active || !authorizationCode) throw new Error('请先启动这个邮箱的同步，再补导更早的邮件。')
+    const importedUids = dataRef.current.messages
+      .filter(message => message.id.startsWith(`qq-${mailboxId}-`))
+      .map(message => message.mailboxUid ?? 0)
+      .filter(uid => uid > 0)
+    const beforeUid = importedUids.length ? Math.min(...importedUids) : undefined
+    const result = await syncQQMailbox(session.email, authorizationCode, 0, mailboxId, session.storeId, BACKFILL_LIMIT, beforeUid)
+    const { added } = importMailboxMessages(mailboxId, session.storeId, result.messages, result.last_uid)
+    return { added, hasMore: result.messages.length >= BACKFILL_LIMIT }
   }
   const syncMailboxNow = async (mailboxId: string) => {
     const session = mailboxSessionRef.current[mailboxId]
@@ -96,24 +120,7 @@ export default function SupportConsole() {
     mailboxSyncLocks.current.add(mailboxId)
     try {
       const result = await syncQQMailbox(session.email, authorizationCode, session.lastUid, mailboxId, session.storeId)
-      const incoming = result.messages.map(item => mailboxMessage(item, session.storeId, mailboxId)).reverse()
-      const added = incoming.length
-      await publishLocalMailboxConversations(incoming.map(localMailboxConversation)).catch(() => undefined)
-      setData(current => {
-        const existingIds = new Set(current.messages.map(message => message.id))
-        const fresh = incoming.filter(message => !existingIds.has(message.id))
-        return {
-          ...current,
-          messages: [...fresh, ...current.messages],
-          mailboxes: current.mailboxes.map(mailbox => mailbox.id === mailboxId ? {
-            ...mailbox,
-            enabled: true,
-            lastUid: result.last_uid,
-            messages: (mailbox.messages ?? 0) + fresh.length,
-            unread: (mailbox.unread ?? 0) + fresh.length,
-          } : mailbox),
-        }
-      })
+      const { added } = importMailboxMessages(mailboxId, session.storeId, result.messages, result.last_uid)
       updateMailboxSessions(current => ({ ...current, [mailboxId]: { ...session, lastUid: result.last_uid, lastSync: now(), error: '' } }))
       if (added > 0) notify(`已从 QQ 邮箱同步 ${added} 封新邮件，并加入客服会话`)
     } catch (caught) {
@@ -129,6 +136,14 @@ export default function SupportConsole() {
     updateMailboxSessions(current => ({ ...current, [mailboxId]: session }))
     queueMicrotask(() => void syncMailboxNow(mailboxId))
   }
+  const disableHostedSync = async (mailboxId: string) => {
+    await disableHostedMailbox(mailboxId)
+    setHostedMailboxes(current => {
+      const next = { ...current }
+      delete next[mailboxId]
+      return next
+    })
+  }
   const stopMailboxSync = (mailboxId: string) => {
     delete mailboxSecrets.current[mailboxId]
     updateMailboxSessions(current => current[mailboxId] ? ({ ...current, [mailboxId]: { ...current[mailboxId], active: false } }) : current)
@@ -142,7 +157,13 @@ export default function SupportConsole() {
     const uidText = message.id.startsWith(`qq-${mailbox.id}-`) ? message.id.slice(`qq-${mailbox.id}-`.length) : ''
     const uid = message.mailboxUid || (/^\d+$/.test(uidText) ? Number(uidText) : 0)
     if (!uid) throw new Error('无法识别原邮件，请重新同步邮箱后再发送。')
-    await sendQQMailboxReply(mailbox.email, authorizationCode, uid, text)
+    return sendQQMailboxReply(mailbox.email, authorizationCode, uid, text, mailbox.id)
+  }
+  const markConversationRead = async (id: string) => {
+    if (isRealConversation(id)) {
+      await updateConsoleConversationState(id, { unread: false })
+    }
+    setData(current => ({ ...current, messages: current.messages.map(message => message.id === id ? { ...message, unread: false } : message) }))
   }
   useEffect(() => { document.title = 'NOVA · AI 客服工作台'; const onHash = () => { const p = location.hash.slice(1); if (p in pageNames) { setPage(p as Page); setQuery('') } }; const onKey = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key === 'k') { e.preventDefault(); searchRef.current?.focus() } }; window.addEventListener('hashchange', onHash); window.addEventListener('popstate', onHash); window.addEventListener('keydown', onKey); return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('popstate', onHash); window.removeEventListener('keydown', onKey); clearTimeout(timer.current) } }, [])
   useEffect(() => { dataRef.current = data }, [data])
@@ -159,45 +180,86 @@ export default function SupportConsole() {
   }, [])
   useEffect(() => {
     let active = true
+    let timerId: number | undefined
+    let inFlight = false
+    let failures = 0
+    let bootstrapped = false
     const refreshSharedMailboxState = async () => {
-      const localConversations = dataRef.current.messages.filter(message => message.id.startsWith('qq-')).map(localMailboxConversation)
-      const localAccounts = dataRef.current.mailboxes.filter(mailbox => mailbox.connection === 'imap-verified').map(localMailboxAccount)
-      await Promise.all([
-        publishLocalMailboxConversations(localConversations).catch(() => undefined),
-        publishLocalMailboxAccounts(localAccounts).catch(() => undefined),
-      ])
-      const [sharedConversations, sharedAccounts, storefrontConversations] = await Promise.all([
-        getLocalMailboxConversations().catch(() => []),
-        getLocalMailboxAccounts().catch(() => []),
-        getStorefrontConversations().catch(() => []),
-      ])
-      if (!active || (!sharedConversations.length && !sharedAccounts.length && !storefrontConversations.length)) return
-      setData(current => {
-        const existingIds = new Set(current.messages.map(message => message.id))
-        const freshMail = sharedConversations.filter(message => !existingIds.has(message.id)).map(sharedMailboxMessage)
-        const storefront = storefrontConversations.map(sharedStorefrontConversation)
-        const storefrontById = new Map(storefront.map(message => [message.id, message]))
-        const refreshed = current.messages.map(message => {
-          const incoming = storefrontById.get(message.id)
-          if (!incoming) return message
-          return { ...incoming, unread: incoming.messages.length > message.messages.length ? true : message.unread }
+      if (!active || inFlight) return
+      if (document.hidden) { timerId = window.setTimeout(() => void refreshSharedMailboxState(), 10_000); return }
+      inFlight = true
+      try {
+        let snapshot = await getConsoleSnapshot()
+        if (!active) return
+        if (!bootstrapped) {
+          const knownConversations = new Set(snapshot.conversations.map(message => message.id))
+          const knownAccounts = new Set(snapshot.accounts.map(account => account.id))
+          const legacyConversations = dataRef.current.messages
+            .filter(message => message.id.startsWith('qq-') && !knownConversations.has(message.id))
+            .map(localMailboxConversation)
+          const legacyAccounts = dataRef.current.mailboxes
+            .filter(account => account.connection === 'imap-verified' && !knownAccounts.has(account.id))
+            .map(localMailboxAccount)
+          await Promise.all([
+            publishLocalMailboxConversations(legacyConversations),
+            publishLocalMailboxAccounts(legacyAccounts),
+          ])
+          if (legacyConversations.length || legacyAccounts.length) snapshot = await getConsoleSnapshot()
+          if (!active) return
+          bootstrapped = true
+          setServerHydrated(true)
+        }
+        failures = 0
+        setRefreshError('')
+        setHostedMailboxes(Object.fromEntries(snapshot.hosted_mailboxes.map(item => [item.id, item])))
+        const sharedConversations = snapshot.conversations
+        const sharedAccounts = snapshot.accounts
+        const storefrontConversations = snapshot.storefront_conversations
+        setData(current => {
+          const incoming = [
+            ...storefrontConversations.map(sharedStorefrontConversation),
+            ...sharedConversations.map(sharedMailboxMessage),
+          ]
+          const incomingById = new Map(incoming.map(message => [message.id, message]))
+          const existingIds = new Set(current.messages.map(message => message.id))
+          const fresh = incoming.filter(message => !existingIds.has(message.id))
+          const retained = current.messages
+            .filter(message => !isRealConversation(message.id) || incomingById.has(message.id))
+            .map(message => incomingById.get(message.id) ?? message)
+          const accountsById = new Map(sharedAccounts.map(account => [account.id, sharedMailboxAccount(account)]))
+          const existingAccountIds = new Set(current.mailboxes.map(account => account.id))
+          const freshAccounts = [...accountsById.values()].filter(account => !existingAccountIds.has(account.id))
+          const retainedAccounts = current.mailboxes
+            .filter(account => account.connection !== 'imap-verified' || accountsById.has(account.id))
+            .map(account => accountsById.get(account.id) ?? account)
+          return { ...current, messages: [...fresh, ...retained], mailboxes: [...freshAccounts, ...retainedAccounts] }
         })
-        const freshStorefront = storefront.filter(message => !existingIds.has(message.id))
-        const accounts = new Map(current.mailboxes.map(mailbox => [mailbox.id, mailbox]))
-        sharedAccounts.forEach(account => accounts.set(account.id, { ...accounts.get(account.id), ...sharedMailboxAccount(account) }))
-        const fresh = [...freshStorefront, ...freshMail]
-        return { ...current, messages: fresh.length ? [...fresh, ...refreshed] : refreshed, mailboxes: [...accounts.values()] }
-      })
+      } catch (caught) {
+        if (active) { failures += 1; setRefreshError(caught instanceof Error ? caught.message : '客服数据刷新失败。') }
+      } finally {
+        inFlight = false
+        if (active) timerId = window.setTimeout(() => void refreshSharedMailboxState(), Math.min(60_000, 10_000 * 2 ** Math.max(0, failures - 1)))
+      }
     }
     void refreshSharedMailboxState()
-    const interval = window.setInterval(() => void refreshSharedMailboxState(), 5_000)
-    return () => { active = false; window.clearInterval(interval) }
-  }, [])
-  useEffect(() => { try { localStorage.setItem(storageKey, JSON.stringify({ ...data, messageDrafts: {} })) } catch { queueMicrotask(() => notify('浏览器存储不可用，本次演示仍可继续；刷新后会恢复初始数据。')) } }, [data])
+    const onVisible = () => { if (!document.hidden && !inFlight) { window.clearTimeout(timerId); void refreshSharedMailboxState() } }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { active = false; window.clearTimeout(timerId); document.removeEventListener('visibilitychange', onVisible) }
+  }, [refreshNonce])
+  useEffect(() => {
+    const stored = serverHydrated ? {
+      ...data,
+      messages: data.messages.filter(message => !isRealConversation(message.id)),
+      mailboxes: data.mailboxes.filter(mailbox => mailbox.connection !== 'imap-verified'),
+      messageDrafts: {},
+    } : { ...data, messageDrafts: {} }
+    try { localStorage.setItem(storageKey, JSON.stringify(stored)) }
+    catch { queueMicrotask(() => notify('浏览器存储不可用，本次演示仍可继续；刷新后会恢复初始数据。')) }
+  }, [data, serverHydrated])
   const unread = data.messages.filter(m => m.unread && storeMatch(m.storeId, scope)).length
   const pending = data.reviews.filter(r => !r.reply && storeMatch(r.storeId, scope)).length
   const nav = (p: Page, icon: IconName, label: string, count?: number) => <button key={p} className={`nc-nav-item ${page === p ? 'selected' : ''}`} onClick={() => navigate(p)} aria-current={page === p ? 'page' : undefined}><Icon name={icon} /><span>{label}</span>{!!count && <b>{count > 99 ? '99+' : count}</b>}</button>
-  return <Context.Provider value={{ data, update: setData, notify, navigate, scope, query, open: setModal, messageId, inspectStore: id => { setScope(id); navigate('analytics') }, openMessage: id => { setMessageId(id); setData(d => ({ ...d, messages: d.messages.map(m => m.id === id ? { ...m, unread: false } : m) })); navigate('inbox') }, mailboxSessions, startMailboxSync, stopMailboxSync, syncMailboxNow, sendMailboxReply }}><div className="nc-app">
+  return <ConsoleContext.Provider value={{ data, update: setData, notify, navigate, scope, query, open: setModal, messageId, inspectStore: id => { setScope(id); navigate('analytics') }, openMessage: id => { setMessageId(id); void markConversationRead(id).catch(caught => notify(caught instanceof Error ? caught.message : '会话已读状态保存失败')); navigate('inbox') }, markConversationRead, mailboxSessions, startMailboxSync, stopMailboxSync, syncMailboxNow, sendMailboxReply, importMailboxBacklog, importOlderMailboxMessages, hostedMailboxes, disableHostedSync }}><div className="nc-app">
     {mobile && <button className="nc-mobile-scrim" aria-label="关闭导航" onClick={() => setMobile(false)} />}
     <aside className={`nc-sidebar ${mobile ? 'expanded' : ''}`}>
       <a className="nc-brand" href="#overview" onClick={() => navigate('overview')}><span className="nc-brand-mark"><Icon name="spark" size={19} /></span><strong>NOVA</strong><small className="nc-online"><i />在线</small></a>
@@ -207,12 +269,13 @@ export default function SupportConsole() {
     </aside>
     <main data-page={page} className={`nc-main is-duoke ${page === 'overview' ? 'is-workbench' : 'is-console-page'}`}><header className="nc-topbar is-duoke"><div className="nc-breadcrumb"><button className="nc-icon-btn nc-menu" aria-label="展开导航" onClick={() => setMobile(!mobile)}><Icon name="menu" /></button><span>AI 客服中心</span><Icon name="chevron" size={12} /><strong>{pageNames[page]}</strong></div><div className="nc-top-actions"><label className="nc-store-select"><Icon name="store" size={15} /><select aria-label="当前店铺范围" value={scope} onChange={e => setScope(e.target.value)}><option value="all">全部店铺</option>{data.stores.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label><label className="nc-global-search"><Icon name="search" size={16} /><input ref={searchRef} aria-label="搜索当前页面" placeholder={page === 'overview' ? '搜索客户会话' : page === 'analytics' ? '搜索店铺' : page === 'knowledge' ? '搜索知识内容' : '搜索当前页面'} value={query} onChange={e => { if (page === 'overview') { setPage('inbox'); window.history.pushState(null, '', '#inbox') } setQuery(e.target.value) }} /><kbd>⌘ K</kbd></label><button className="nc-icon-btn nc-language" aria-label="切换语言" onClick={() => notify('当前界面语言：简体中文')}>中</button><button className="nc-icon-btn nc-notification" aria-label="查看提醒" onClick={() => navigate('overview')}><Icon name="bell" size={17} />{unread + pending > 0 && <i />}</button></div></header>
       <div className={`nc-content ${page === 'overview' ? 'nc-workbench-content' : 'nc-console-content'}`}>
+        {refreshError && <div className="nc-refresh-error" role="alert"><Icon name="shield" size={16} /><span>{refreshError} 会话列表保留上次成功同步的内容。</span><button type="button" onClick={() => setRefreshNonce(value => value + 1)}>立即重试</button></div>}
         {page === 'overview' && <Overview />}{page === 'analytics' && <AnalyticsPage stores={data.stores} scope={scope} query={query} onSelectStore={setScope} onConnectData={() => navigate('stores')} />}{page === 'stores' && <Stores />}{page === 'mailboxes' && <Mailboxes />}{page === 'knowledge' && <Knowledge />}{page === 'inbox' && <Inbox />}{page === 'reviews' && <Reviews />}{page === 'ai' && <Assistant />}
       </div>
     </main>
     {modal && <ModalHost modal={modal} close={() => setModal(null)} reset={() => { setData(structuredClone(initialState)); setScope('all'); setQuery(''); notify('演示数据已恢复') }} />}
     <div className={`nc-toast ${toast ? 'visible' : ''}`} role="status" aria-live="polite"><Icon name="check" size={17} />{toast}</div>
-  </div></Context.Provider>
+  </div></ConsoleContext.Provider>
 }
 
 function Overview() {
@@ -320,10 +383,36 @@ function Stores() {
 }
 
 function Mailboxes() {
-  const { data, update, notify, scope, query, open, mailboxSessions, stopMailboxSync, syncMailboxNow } = useConsole()
+  const { data, update, notify, scope, query, open, mailboxSessions, stopMailboxSync, syncMailboxNow, importOlderMailboxMessages, hostedMailboxes, disableHostedSync } = useConsole()
+  const pauseLocalSync = async (mailbox: State['mailboxes'][number]) => {
+    try {
+      await publishLocalMailboxAccounts([localMailboxAccount({ ...mailbox, enabled: false })])
+      stopMailboxSync(mailbox.id)
+      update(current => ({ ...current, mailboxes: current.mailboxes.map(item => item.id === mailbox.id ? { ...item, enabled: false } : item) }))
+      notify('已停止当前页面的 QQ 邮箱自动同步')
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : '无法保存邮箱同步状态，请稍后重试。')
+    }
+  }
+  const stopHosted = async (mailboxId: string) => {
+    try {
+      await disableHostedSync(mailboxId)
+      notify('已停止托管同步，服务器上的授权码已删除')
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : '停止托管同步失败，请稍后重试。')
+    }
+  }
+  const importOlder = async (mailboxId: string) => {
+    try {
+      const result = await importOlderMailboxMessages(mailboxId)
+      notify(result.added > 0 ? `又补导了 ${result.added} 封更早的邮件${result.hasMore ? '，可以继续往前翻' : ''}` : '没有更早的邮件了')
+    } catch (caught) {
+      notify(caught instanceof Error ? caught.message : '补导更早的邮件失败，请稍后重试。')
+    }
+  }
   const scopedAccounts = data.mailboxes.filter(mailbox => storeMatch(mailbox.storeId, scope))
   const accounts = data.mailboxes.filter(m => storeMatch(m.storeId, scope) && `${m.email} ${m.provider}`.toLowerCase().includes(query.toLowerCase()))
-  return <><PageTitle title="邮箱接入" subtitle="统一接入服务邮箱，把客户来信同步到会话工作台。"><Button primary icon="plus" onClick={() => open({ type: 'mail' })}>接入邮箱</Button></PageTitle><ModuleStats items={[{ label: '服务邮箱', value: scopedAccounts.length, hint: '统一承接多店铺客户来信', icon: 'mail' }, { label: '真实 IMAP', value: scopedAccounts.filter(account => account.connection === 'imap-verified').length, hint: '已完成本机连接验证', icon: 'shield' }, { label: '邮箱未读', value: scopedAccounts.reduce((total, account) => total + (account.unread ?? 0), 0), hint: '同步邮箱中的未读总量', icon: 'inbox' }, { label: '当前同步', value: Object.values(mailboxSessions).filter(session => session.active && storeMatch(session.storeId, scope)).length, hint: '当前页面保持授权的邮箱', icon: 'refresh' }]} /><div className="nc-section-heading"><h2>服务邮箱 <small>{accounts.length}</small></h2><span className="nc-muted">QQ 邮箱支持本机实时同步；其他服务商当前为演示接入</span></div><div className="nc-panel nc-account-list">{!accounts.length ? <Empty title="还没有接入邮箱" text="点击「接入邮箱」，为当前店铺添加服务邮箱。" /> : accounts.map(m => <div className="nc-mail-account" key={m.id}><span className="nc-provider"><Icon name="mail" /></span><div className="nc-mail-identity"><h3>{m.email}</h3><p>{m.provider}<span>·</span>{data.stores.find(s => s.id === m.storeId)?.name}{m.connection === 'imap-verified' && <><span>·</span>{m.messages ?? 0} 封邮件 / {m.unread ?? 0} 封未读{mailboxSessions[m.id]?.active && <><span>·</span>{mailboxSessions[m.id].error ? '同步需重试' : mailboxSessions[m.id].lastSync ? `最近同步 ${mailboxSessions[m.id].lastSync}` : '自动同步已开启'}</>}</>}</p></div><Badge tone={mailboxSessions[m.id]?.error ? 'orange' : m.enabled ? 'gray' : 'orange'}>{m.connection === 'imap-verified' ? mailboxSessions[m.id]?.active ? '自动同步中' : 'IMAP 已验证' : m.enabled ? '演示同步' : '已暂停'}</Badge>{m.connection === 'imap-verified' && <Button icon="refresh" onClick={() => { if (mailboxSessions[m.id]?.active) void syncMailboxNow(m.id); else open({ type: 'mail-sync', id: m.id }) }}>{mailboxSessions[m.id]?.active ? '立即同步' : '启动同步'}</Button>}<Toggle label={`${m.email} 本地启用状态`} value={m.enabled} onChange={() => { if (m.connection === 'imap-verified') { if (m.enabled) { stopMailboxSync(m.id); update(d => ({ ...d, mailboxes: d.mailboxes.map(a => a.id === m.id ? { ...a, enabled: false } : a) })); notify('已停止当前页面的 QQ 邮箱自动同步') } else open({ type: 'mail-sync', id: m.id }); return } update(d => ({ ...d, mailboxes: d.mailboxes.map(a => a.id === m.id ? { ...a, enabled: !a.enabled } : a) })); notify(m.enabled ? '已暂停该邮箱的演示状态' : '已恢复该邮箱的演示状态') }} /></div>)}</div></>
+  return <><PageTitle title="邮箱接入" subtitle="统一接入服务邮箱，把客户来信同步到会话工作台。"><Button primary icon="plus" onClick={() => open({ type: 'mail' })}>接入邮箱</Button></PageTitle><ModuleStats items={[{ label: '服务邮箱', value: scopedAccounts.length, hint: '统一承接多店铺客户来信', icon: 'mail' }, { label: '真实 IMAP', value: scopedAccounts.filter(account => account.connection === 'imap-verified').length, hint: '已完成本机连接验证', icon: 'shield' }, { label: '邮箱未读', value: scopedAccounts.reduce((total, account) => total + (account.unread ?? 0), 0), hint: '同步邮箱中的未读总量', icon: 'inbox' }, { label: '当前同步', value: Object.values(mailboxSessions).filter(session => session.active && storeMatch(session.storeId, scope)).length, hint: '当前页面保持授权的邮箱', icon: 'refresh' }]} /><div className="nc-section-heading"><h2>服务邮箱 <small>{accounts.length}</small></h2><span className="nc-muted">QQ 邮箱支持本机实时同步；其他服务商当前为演示接入</span></div><div className="nc-panel nc-account-list">{!accounts.length ? <Empty title="还没有接入邮箱" text="点击「接入邮箱」，为当前店铺添加服务邮箱。" /> : accounts.map(m => <div className="nc-mail-account" key={m.id}><span className="nc-provider"><Icon name="mail" /></span><div className="nc-mail-identity"><h3>{m.email}</h3><p>{m.provider}<span>·</span>{data.stores.find(s => s.id === m.storeId)?.name}{m.connection === 'imap-verified' && <><span>·</span>{m.messages ?? 0} 封邮件 / {m.unread ?? 0} 封未读{mailboxSessions[m.id]?.active && <><span>·</span>{mailboxSessions[m.id].error ? '同步需重试' : mailboxSessions[m.id].lastSync ? `最近同步 ${mailboxSessions[m.id].lastSync}` : '自动同步已开启'}</>}</>}</p></div><Badge tone={mailboxSessions[m.id]?.error ? 'orange' : m.enabled ? 'gray' : 'orange'}>{m.connection === 'imap-verified' ? mailboxSessions[m.id]?.active ? '自动同步中' : 'IMAP 已验证' : m.enabled ? '演示同步' : '已暂停'}</Badge>{hostedMailboxes[m.id]?.enabled && <Badge tone={hostedMailboxes[m.id].last_error ? 'orange' : 'gray'}>{hostedMailboxes[m.id].last_error ? '托管同步异常' : '托管同步中'}</Badge>}{m.connection === 'imap-verified' && !hostedMailboxes[m.id]?.enabled && <Button icon="refresh" onClick={() => { if (mailboxSessions[m.id]?.active) void syncMailboxNow(m.id); else open({ type: 'mail-sync', id: m.id }) }}>{mailboxSessions[m.id]?.active ? '立即同步' : '启动同步'}</Button>}{mailboxSessions[m.id]?.active && <Button icon="inbox" onClick={() => void importOlder(m.id)}>补导更早</Button>}{hostedMailboxes[m.id]?.enabled && <button className="nc-text-button" onClick={() => void stopHosted(m.id)}>停止托管</button>}<Toggle label={`${m.email} 本地启用状态`} value={m.enabled} onChange={() => { if (m.connection === 'imap-verified') { if (m.enabled) { void pauseLocalSync(m) } else open({ type: 'mail-sync', id: m.id }); return } update(d => ({ ...d, mailboxes: d.mailboxes.map(a => a.id === m.id ? { ...a, enabled: !a.enabled } : a) })); notify(m.enabled ? '已暂停该邮箱的演示状态' : '已恢复该邮箱的演示状态') }} /></div>)}</div></>
 }
 
 type KnowledgeViewEntry = {
@@ -383,7 +472,7 @@ function Knowledge() {
       }
       setEntries(current => [...uploaded.reverse(), ...current])
       setTab(category)
-      notify(`已导入 ${uploaded.length} 个知识文件，Agent 可使用启用的内容回答问题`)
+      notify(`已导入 ${uploaded.length} 个知识文件`)
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : '知识文件上传失败。'
       setError(message)
@@ -423,7 +512,7 @@ function Knowledge() {
           <div className="nc-knowledge-progress"><div className="nc-panel-heading"><h2>知识同步</h2><span className="nc-muted">商城知识与上传文件</span></div>{loading ? <Empty title="正在读取知识库" text="正在从后端加载商城与文件知识。" /> : !knowledgeEntries.length ? <Empty title="还没有可用知识" text="请检查商城连接，或上传业务文档和表格。" /> : knowledgeEntries.slice(0, 5).map(entry => <div className="nc-learning-row" key={entry.id}><span className={`nc-learning-icon ${entry.status}`}><Icon name={entry.status === 'ready' ? 'check' : 'refresh'} size={15} /></span><button className="nc-knowledge-entry-link" onClick={() => setSelectedEntry(entry)}><strong>{entry.title}</strong><small>{entry.source} · {entry.summary} · {formatTime(entry.updatedAt)}</small></button><div className="nc-learning-meter"><i style={{ width: entry.status === 'ready' ? '100%' : '40%' }} /></div><Badge tone={entry.status === 'ready' ? 'gray' : 'orange'}>{entry.kind === 'uploaded' ? '已入库' : '商城同步'}</Badge></div>)}</div>
         </> : <div className="nc-knowledge-list">{loading ? <Empty title="正在读取知识库" text="正在从后端加载商城与文件知识。" /> : !visible.length ? <Empty title="没有匹配的知识" text="可以调整搜索词，或上传文档和表格。" /> : visible.map(entry => <div className="nc-knowledge-row" key={entry.id}><span className="nc-knowledge-type"><Icon name={entry.category === 'platform' ? 'globe' : entry.kind === 'faq' ? 'chat' : entry.kind === 'uploaded' ? 'file' : 'store'} size={17} /></span><button className="nc-knowledge-entry-link" onClick={() => setSelectedEntry(entry)}><strong>{entry.title}</strong><small>{entry.source} · {entry.summary} · 更新于 {formatTime(entry.updatedAt)}</small></button><Badge tone={entry.status === 'ready' ? 'gray' : 'orange'}>{entry.kind === 'uploaded' ? entry.status === 'ready' ? '已入库' : '需处理' : entry.kind === 'faq' ? '客服规则' : entry.kind === 'category' ? '商品分类' : '商品资料'}</Badge><div className="nc-knowledge-row-actions"><button className="nc-knowledge-view" aria-label={`查看${entry.title}`} onClick={() => setSelectedEntry(entry)}>查看</button>{entry.document ? <Toggle value={entry.enabled} label={`${entry.title}启用状态`} onChange={() => void toggleEntry(entry.document!)} /> : <span className="nc-knowledge-synced" title="由 CHUNG YIP 商城自动同步"><Icon name="check" size={14} /></span>}</div></div>)}</div>}
       </section>
-      <aside className="nc-panel nc-knowledge-side"><div className="nc-panel-heading"><h2>知识来源</h2><Icon name="link" size={16} /></div><div className="nc-source-card"><Icon name="store" /><span><strong>CHUNG YIP 商城</strong><small>商品目录与客服规则实时同步</small></span><b>{connected.length}</b></div><div className="nc-source-card"><Icon name="file" /><span><strong>业务文档</strong><small>DOCX、Markdown 与 TXT</small></span><b>{entries.filter(entry => entry.source_type === 'document').length}</b></div><div className="nc-source-card"><Icon name="trend" /><span><strong>业务表格</strong><small>XLSX、CSV 与 TSV</small></span><b>{entries.filter(entry => entry.source_type === 'table').length}</b></div><div className="nc-knowledge-note"><Icon name="shield" size={16} /><p><strong>数据说明</strong>商城知识只读并自动更新；启用的上传文件会作为补充知识参与 Agent 检索。</p></div></aside>
+      <aside className="nc-panel nc-knowledge-side"><div className="nc-panel-heading"><h2>知识来源</h2><Icon name="link" size={16} /></div><div className="nc-source-card"><Icon name="store" /><span><strong>CHUNG YIP 商城</strong><small>商品目录与客服规则实时同步</small></span><b>{connected.length}</b></div><div className="nc-source-card"><Icon name="file" /><span><strong>业务文档</strong><small>DOCX、Markdown 与 TXT</small></span><b>{entries.filter(entry => entry.source_type === 'document').length}</b></div><div className="nc-source-card"><Icon name="trend" /><span><strong>业务表格</strong><small>XLSX、CSV 与 TSV</small></span><b>{entries.filter(entry => entry.source_type === 'table').length}</b></div><div className="nc-knowledge-note"><Icon name="shield" size={16} /></div></aside>
     </div>
     {selectedEntry && <KnowledgeViewer entry={selectedEntry} close={() => setSelectedEntry(null)} />}
   </>
@@ -449,11 +538,11 @@ function KnowledgeViewer({ entry, close }: { entry: KnowledgeViewEntry; close: (
   const kindLabel = entry.kind === 'uploaded' ? entry.document?.source_type === 'table' ? '上传表格' : '上传文档' : entry.kind === 'faq' ? '客服规则' : entry.kind === 'category' ? '商品分类' : '商品资料'
   const statusLabel = entry.document ? entry.enabled ? '已启用' : '已停用' : '商城同步'
   const updatedAt = new Date(entry.updatedAt).toLocaleString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' })
-  return <dialog className="nc-dialog nc-knowledge-viewer" ref={ref} aria-labelledby="nc-knowledge-viewer-title" onCancel={close} onClick={event => { if (event.target === ref.current) close() }}><div className="nc-dialog-inner"><button className="nc-icon-btn nc-dialog-close" aria-label="关闭知识详情" onClick={close}><Icon name="close" /></button><div className="nc-knowledge-viewer-heading"><span><Icon name={entry.kind === 'uploaded' ? 'file' : entry.kind === 'faq' ? 'chat' : 'store'} size={22} /></span><div><small>{kindLabel}</small><h2 id="nc-knowledge-viewer-title">{entry.title}</h2><p>{entry.source}</p></div></div><div className="nc-knowledge-viewer-meta"><div><span>状态</span><strong>{statusLabel}</strong></div><div><span>更新时间</span><strong>{updatedAt}</strong></div>{entry.itemCount !== null && entry.itemCount !== undefined && <div><span>{entry.kind === 'category' ? '商品数量' : '数据行数'}</span><strong>{entry.itemCount}</strong></div>}{entry.document && <div><span>文件格式</span><strong>{entry.document.format} · {entry.document.extracted_chars.toLocaleString()} 字符</strong></div>}</div>{entry.keywords?.length ? <div className="nc-knowledge-keywords"><span>关键词</span><div>{entry.keywords.map(keyword => <i key={keyword}>{keyword}</i>)}</div></div> : null}<section className="nc-knowledge-preview"><h3>{entry.document ? '解析内容预览' : '知识内容'}</h3>{loading ? <p className="nc-muted">正在读取知识内容…</p> : error ? <p className="nc-error">{error}</p> : <pre>{preview || '暂无可显示的内容。'}</pre>}{previewTruncated && <small>内容较长，这里展示前 20,000 个字符；Agent 检索仍使用完整解析文本。</small>}</section><div className="nc-knowledge-viewer-actions"><Button onClick={close}>关闭</Button></div></div></dialog>
+  return <dialog className="nc-dialog nc-knowledge-viewer" ref={ref} aria-labelledby="nc-knowledge-viewer-title" onCancel={close} onClick={event => { if (event.target === ref.current) close() }}><div className="nc-dialog-inner"><button className="nc-icon-btn nc-dialog-close" aria-label="关闭知识详情" onClick={close}><Icon name="close" /></button><div className="nc-knowledge-viewer-heading"><span><Icon name={entry.kind === 'uploaded' ? 'file' : entry.kind === 'faq' ? 'chat' : 'store'} size={22} /></span><div><small>{kindLabel}</small><h2 id="nc-knowledge-viewer-title">{entry.title}</h2><p>{entry.source}</p></div></div><div className="nc-knowledge-viewer-meta"><div><span>状态</span><strong>{statusLabel}</strong></div><div><span>更新时间</span><strong>{updatedAt}</strong></div>{entry.itemCount !== null && entry.itemCount !== undefined && <div><span>{entry.kind === 'category' ? '商品数量' : '数据行数'}</span><strong>{entry.itemCount}</strong></div>}{entry.document && <div><span>文件格式</span><strong>{entry.document.format} · {entry.document.extracted_chars.toLocaleString()} 字符</strong></div>}</div>{entry.keywords?.length ? <div className="nc-knowledge-keywords"><span>关键词</span><div>{entry.keywords.map(keyword => <i key={keyword}>{keyword}</i>)}</div></div> : null}<section className="nc-knowledge-preview"><h3>{entry.document ? '解析内容预览' : '知识内容'}</h3>{loading ? <p className="nc-muted">正在读取知识内容…</p> : error ? <p className="nc-error">{error}</p> : <pre>{preview || '暂无可显示的内容。'}</pre>}{previewTruncated && <small>内容较长，这里展示前 20,000 个字符。</small>}</section><div className="nc-knowledge-viewer-actions"><Button onClick={close}>关闭</Button></div></div></dialog>
 }
 
 function Inbox() {
-  const { data, update, notify, scope, query, open, messageId, sendMailboxReply } = useConsole()
+  const { data, update, notify, scope, query, open, messageId, markConversationRead, sendMailboxReply } = useConsole()
   const [channel, setChannel] = useState<'all' | 'chat' | 'email'>('all')
   const [status, setStatus] = useState('open')
   const [selected, setSelected] = useState(messageId)
@@ -467,17 +556,20 @@ function Inbox() {
   const store = data.stores.find(s => s.id === current?.storeId)
   const draft = current ? drafts[current.id] || '' : ''
   const setDraft = (text: string) => { if (current) setDrafts(value => ({ ...value, [current.id]: text })) }
-  const select = (m: Message) => { setSelected(m.id); update(d => ({ ...d, messages: d.messages.map(a => a.id === m.id ? { ...a, unread: false } : a) })) }
+  const select = (m: Message) => { setSelected(m.id); if (m.unread) void markConversationRead(m.id).catch(caught => notify(caught instanceof Error ? caught.message : '会话已读状态保存失败')) }
   const send = async () => {
     if (!current || !draft.trim() || sending) return
     const reply = draft.trim()
     if (current.channel === 'email') {
       setSending(true)
       try {
-        await sendMailboxReply(current, reply)
+        const result = await sendMailboxReply(current, reply)
         setDraft('')
-        update(d => ({ ...d, messages: d.messages.map(m => m.id === current.id ? { ...m, unread: false } : m) }))
-        notify('邮件已通过 QQ 邮箱发送，回复内容未写入演示数据')
+        if (result.conversation) {
+          const message = sharedMailboxMessage(result.conversation)
+          update(d => ({ ...d, messages: d.messages.map(item => item.id === current.id ? message : item) }))
+        }
+        notify(result.recorded === false ? '邮件已发送，但会话记录保存失败；请勿重复发送，稍后刷新检查' : '邮件已发送，回复已保存到客服会话')
       } catch (caught) {
         notify(caught instanceof Error ? caught.message : '邮件回复发送失败，请稍后重试。')
       } finally {
@@ -511,9 +603,9 @@ function Inbox() {
     try {
       const result = await generateAgentDraft({ channel: current.channel, customer_name: current.name, subject: current.subject, message: customerMessage })
       setDraft(result.answer)
-      notify(result.handoff_recommended ? '后端 Agent 已生成草稿，并建议转人工复核' : '后端 Agent 已生成回复建议，请核对后发送')
+      notify(result.handoff_recommended ? '已生成草稿，建议人工复核' : '已生成回复建议，请核对后发送')
     } catch (caught) {
-      notify(caught instanceof Error ? caught.message : '后端 Agent 暂时无法生成回复建议。')
+      notify(caught instanceof Error ? caught.message : '暂时无法生成回复建议。')
     } finally {
       setGenerating(false)
     }
@@ -538,16 +630,29 @@ function Inbox() {
       void saveHandoff(current.status === 'resolved' ? 'pending' : 'resolved')
       return
     }
+    if (current.id.startsWith('qq-')) {
+      if (savingHandoff) return
+      const next = current.status === 'open' ? 'resolved' : 'open'
+      setSavingHandoff(true)
+      void updateConsoleConversationState(current.id, { status: next, unread: false })
+        .then(state => {
+          update(data => ({ ...data, messages: data.messages.map(message => message.id === current.id ? { ...message, unread: state.unread, status: state.status } : message) }))
+          notify(next === 'resolved' ? '会话已标记为已解决' : '会话已重新打开')
+        })
+        .catch(caught => notify(caught instanceof Error ? caught.message : '会话状态保存失败，请稍后重试。'))
+        .finally(() => setSavingHandoff(false))
+      return
+    }
     update(d => ({ ...d, messages: d.messages.map(m => m.id === current.id ? { ...m, unread: false, status: m.status === 'open' ? 'resolved' : 'open' } : m) }))
     notify(current.status === 'open' ? '会话已标记为已解决' : '会话已重新打开')
   }
   return <>
-    <PageTitle title="会话" subtitle="集中处理在线咨询与客户邮件，所有回复建议均需人工确认。"><Button icon="mail" onClick={() => open({ type: 'mail' })}>接入邮箱</Button></PageTitle>
+    <PageTitle title="会话"><Button icon="mail" onClick={() => open({ type: 'mail' })}>接入邮箱</Button></PageTitle>
     <div className="nc-inbox nc-panel">
       <div className="nc-inbox-toolbar"><Tabs className="nc-channel-tabs" label="会话渠道" items={[{ id: 'all', label: '全部消息' }, { id: 'chat', label: '在线会话' }, { id: 'email', label: '邮件' }]} value={channel} onChange={next => setChannel(next as 'all' | 'chat' | 'email')} /><select value={status} aria-label="会话状态" onChange={e => setStatus(e.target.value)}><option value="open">待处理</option><option value="resolved">已解决</option><option value="all">全部状态</option></select></div>
       <div className="nc-inbox-layout">
         <div className="nc-message-list"><div className="nc-list-caption">{items.length} 条会话<span>最近消息</span></div>{!items.length ? <Empty /> : items.map(m => <button className={`nc-message-item ${current?.id === m.id ? 'active' : ''}`} key={m.id} onClick={() => select(m)}><div className="nc-message-top"><Avatar text={m.initials} color={m.color} /><span><strong>{m.name}</strong><small><Icon name={m.channel === 'email' ? 'mail' : 'chat'} size={11} />{data.stores.find(s => s.id === m.storeId)?.name}</small></span><time>{m.time}</time></div><h3>{m.subject}</h3><p>{m.preview}</p><div className="nc-message-tags">{m.urgent ? <span className="nc-tag orange">优先处理</span> : <span className="nc-tag gray">一般咨询</span>}{m.unread && <i className="nc-unread-dot" />}</div></button>)}</div>
-        <div className="nc-conversation">{!current ? <Empty title="当前没有待处理的会话" text="可以切换渠道或状态，查看其他客户消息。" /> : <><header className="nc-conversation-header"><Avatar text={current.initials} color={current.color} /><div><h3>{current.name}</h3><p>{current.channel === 'email' ? '邮件' : '在线会话'} · {store?.name}{current.assignedTo ? ` · ${current.assignedTo}接待` : ''}</p></div><div className="nc-conversation-actions">{current.id.startsWith('storefront-') && current.urgent && current.handoffStatus !== 'claimed' && <Button primary icon="chat" disabled={savingHandoff} onClick={() => void saveHandoff('claimed')}>{savingHandoff ? '接管中…' : '接管会话'}</Button>}<Button icon={current.status === 'resolved' ? 'refresh' : 'check'} disabled={savingHandoff} onClick={toggleResolved}>{current.status === 'resolved' ? '重新打开' : '标记解决'}</Button></div></header><div className="nc-conversation-body"><div className="nc-conversation-date">{current.channel === 'email' ? '真实邮箱会话' : '商城在线会话'}</div><div className="nc-thread-subject">{current.subject}</div>{current.messages.map((m, i) => <div className={`nc-bubble-wrap ${m.role}`} key={`${current.id}-${i}`}><span>{m.role === 'agent' ? 'NOVA 客服' : current.name}<time>{m.time}</time></span><div className="nc-bubble">{m.text}</div></div>)}{current.urgent && <div className="nc-ai-insight"><Icon name="shield" size={16} /><span><strong>{current.handoffStatus === 'claimed' ? '人工客服接待中' : '等待人工接管'}</strong> {current.handoffStatus === 'claimed' ? '后续回复会实际发送到客户商城窗口。' : '客户已请求人工协助，请接管后核实信息并回复。'}</span></div>}</div><div className="nc-composer"><div className="nc-composer-head"><span><Icon name={current.channel === 'email' ? 'mail' : 'chat'} size={14} />回复客户</span><button disabled={generating} onClick={() => void generate()}><Icon name="file" size={14} />{generating ? 'Agent 生成中…' : '生成回复建议'}</button></div><textarea aria-label="回复内容" placeholder="写下回复，或由后端 Agent 生成回复建议…" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void send() } }} /><div className="nc-composer-footer"><span>{current.channel === 'email' ? '通过 QQ 邮箱实际发送 · 不写入演示数据' : current.id.startsWith('storefront-') ? '发送到 CHUNG YIP 客户窗口 · ⌘ Enter 发送' : '记录到在线会话 · ⌘ Enter 发送'}</span><Button primary icon="send" disabled={!draft.trim() || sending} onClick={() => void send()}>{sending ? '发送中…' : '发送回复'}</Button></div></div></>}</div>
+        <div className="nc-conversation">{!current ? <Empty title="当前没有待处理的会话" text="可以切换渠道或状态，查看其他客户消息。" /> : <><header className="nc-conversation-header"><Avatar text={current.initials} color={current.color} /><div><h3>{current.name}</h3><p>{current.channel === 'email' ? '邮件' : '在线会话'} · {store?.name}{current.assignedTo ? ` · ${current.assignedTo}接待` : ''}</p></div><div className="nc-conversation-actions">{current.id.startsWith('storefront-') && current.urgent && current.handoffStatus !== 'claimed' && <Button primary icon="chat" disabled={savingHandoff} onClick={() => void saveHandoff('claimed')}>{savingHandoff ? '接管中…' : '接管会话'}</Button>}<Button icon={current.status === 'resolved' ? 'refresh' : 'check'} disabled={savingHandoff} onClick={toggleResolved}>{current.status === 'resolved' ? '重新打开' : '标记解决'}</Button></div></header><div className="nc-conversation-body"><div className="nc-conversation-date">{current.channel === 'email' ? '真实邮箱会话' : '商城在线会话'}</div><div className="nc-thread-subject">{current.subject}</div>{current.messages.map((m, i) => <div className={`nc-bubble-wrap ${m.role}`} key={`${current.id}-${i}`}><span>{m.role === 'agent' ? 'NOVA 客服' : current.name}<time>{m.time}</time></span><div className="nc-bubble">{m.text}</div></div>)}</div><div className="nc-composer"><div className="nc-composer-head"><span><Icon name={current.channel === 'email' ? 'mail' : 'chat'} size={14} />回复客户</span><button disabled={generating} onClick={() => void generate()}><Icon name="file" size={14} />{generating ? '生成中…' : '生成回复建议'}</button></div><textarea aria-label="回复内容" placeholder="写下回复…" value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void send() } }} /><div className="nc-composer-footer"><span>{current.channel === 'email' ? '通过 QQ 邮箱实际发送 · 不写入演示数据' : current.id.startsWith('storefront-') ? '发送到 CHUNG YIP 客户窗口 · ⌘ Enter 发送' : '记录到在线会话 · ⌘ Enter 发送'}</span><Button primary icon="send" disabled={!draft.trim() || sending} onClick={() => void send()}>{sending ? '发送中…' : '发送回复'}</Button></div></div></>}</div>
         {current && <ConversationBusinessPanel current={current} storeName={store?.name || '未关联店铺'} tab={sideTab} setTab={setSideTab} />}
       </div>
     </div>
@@ -560,12 +665,11 @@ function ConversationBusinessPanel({ current, storeName, tab, setTab }: { curren
   const orderNumber = orderMatch ? orderMatch[1] : ''
   const hasKnownOrder = Boolean(orderNumber)
   return <aside className="nc-business-panel">
-    <div className="nc-business-tabs" role="tablist">{[{ id: 'customer', label: '客户' }, { id: 'order', label: '订单' }, { id: 'ticket', label: '工单' }, { id: 'ai', label: '模型记录' }].map(item => <button role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} key={item.id} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
+    <div className="nc-business-tabs" role="tablist">{[{ id: 'customer', label: '客户' }, { id: 'order', label: '订单' }, { id: 'ticket', label: '工单' }].map(item => <button role="tab" aria-selected={tab === item.id} className={tab === item.id ? 'active' : ''} key={item.id} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>
     <div className="nc-business-content">
-      {tab === 'customer' && <><div className="nc-customer-summary"><Avatar text={current.initials} color={current.color} /><span><strong>{current.name}</strong><small>{current.channel === 'email' ? '邮件客户' : '在线客户'} · {storeName}</small></span></div><div className="nc-business-section"><div className="nc-business-title"><strong>会话摘要</strong><Badge tone="gray">已更新</Badge></div><p>{current.urgent ? '客户正在咨询需要尽快确认的服务问题，表达了明确时间或售后诉求，建议先核实再承诺。' : '客户正在咨询商品或服务细节，当前情绪平稳，建议补充关键信息后给出准确答复。'}</p></div><div className="nc-business-section"><strong>客户标签</strong><div className="nc-customer-tags"><span>{current.urgent ? '优先跟进' : '普通咨询'}</span><span>{current.channel === 'email' ? '邮件渠道' : '在线咨询'}</span><button onClick={() => notify('标签编辑为本地演示入口')}>+ 添加</button></div></div><div className="nc-business-section"><strong>接待记录</strong><dl><div><dt>历史会话</dt><dd>{current.messages.length} 条消息</dd></div><div><dt>当前状态</dt><dd>{current.status === 'open' ? '待处理' : '已解决'}</dd></div><div><dt>最近联系</dt><dd>{current.time}</dd></div></dl></div></>}
-      {tab === 'order' && <><div className="nc-business-empty-icon"><Icon name="store" size={18} /></div><div className="nc-business-section"><div className="nc-business-title"><strong>关联订单</strong><Badge tone={hasKnownOrder ? 'gray' : 'orange'}>{hasKnownOrder ? '已识别' : '待核实'}</Badge></div><h4>{orderNumber || '待客户补充'}</h4><p>{hasKnownOrder ? '已从客户会话中识别订单号；订单状态需由后端订单查询技能核验。' : '当前会话未识别到有效订单号，可请客户提供后再查询。'}</p></div><div className="nc-business-section"><strong>处理建议</strong><ul><li>核对订单号与收件信息</li><li>确认物流节点或售后状态</li><li>回复前避免承诺未核实结果</li></ul></div></>}
+      {tab === 'customer' && <><div className="nc-customer-summary"><Avatar text={current.initials} color={current.color} /><span><strong>{current.name}</strong><small>{current.channel === 'email' ? '邮件客户' : '在线客户'} · {storeName}</small></span></div><div className="nc-business-section"><strong>客户标签</strong><div className="nc-customer-tags"><span>{current.urgent ? '优先跟进' : '普通咨询'}</span><span>{current.channel === 'email' ? '邮件渠道' : '在线咨询'}</span><button onClick={() => notify('标签编辑为本地演示入口')}>+ 添加</button></div></div><div className="nc-business-section"><strong>接待记录</strong><dl><div><dt>历史会话</dt><dd>{current.messages.length} 条消息</dd></div><div><dt>当前状态</dt><dd>{current.status === 'open' ? '待处理' : '已解决'}</dd></div><div><dt>最近联系</dt><dd>{current.time}</dd></div></dl></div></>}
+      {tab === 'order' && <><div className="nc-business-empty-icon"><Icon name="store" size={18} /></div><div className="nc-business-section"><div className="nc-business-title"><strong>关联订单</strong><Badge tone={hasKnownOrder ? 'gray' : 'orange'}>{hasKnownOrder ? '已识别' : '待核实'}</Badge></div><h4>{orderNumber || '待客户补充'}</h4></div></>}
       {tab === 'ticket' && <><div className="nc-business-section"><div className="nc-business-title"><strong>人工接管</strong><Badge tone={current.handoffStatus === 'claimed' ? 'gray' : current.urgent ? 'orange' : 'gray'}>{current.handoffStatus === 'claimed' ? '接待中' : current.handoffStatus === 'pending' ? '待接管' : current.handoffStatus === 'resolved' ? '已解决' : '未触发'}</Badge></div><p>{current.handoffStatus === 'claimed' ? `${current.assignedTo || 'NOVA 客服'}已接管，会话回复将同步到客户商城窗口。` : current.handoffStatus === 'pending' ? '客户已进入人工队列，请在会话顶部接管后回复。' : current.handoffStatus === 'resolved' ? '本次人工跟进已经结束，可在会话顶部重新打开。' : '当前会话尚未触发人工接管。'}</p></div><div className="nc-business-section"><strong>流转信息</strong><dl><div><dt>责任团队</dt><dd>{current.urgent ? '售后支持' : '一线客服'}</dd></div><div><dt>接待人员</dt><dd>{current.assignedTo || '待分配'}</dd></div><div><dt>优先级</dt><dd>{current.urgent ? '高' : '普通'}</dd></div></dl></div></>}
-      {tab === 'ai' && <><div className="nc-ai-log"><span><Icon name="spark" size={14} /></span><div><strong>识别会话意图</strong><p>{current.subject}</p><small>{current.time}</small></div></div><div className="nc-ai-log"><span><Icon name="file" size={14} /></span><div><strong>后端 Agent</strong><p>点击“生成回复建议”时调用后端技能与模型，不使用前端模板。</p><small>{current.time}</small></div></div><div className="nc-ai-log"><span><Icon name="shield" size={14} /></span><div><strong>回复风险检查</strong><p>{current.urgent ? '提示：不得承诺未确认的物流或退款结果' : '未发现高风险承诺'}</p><small>{current.time}</small></div></div></>}
     </div>
   </aside>
 }
@@ -591,14 +695,14 @@ function ReviewEditor({ review }: { review: Review }) {
     try {
       const result = await generateAgentDraft({ channel: 'review', customer_name: review.name, subject: review.product, message: `${review.rating} 星评价：${review.text}` })
       setDraft(result.answer)
-      notify(result.handoff_recommended ? '后端 Agent 建议人工复核这条评价' : '后端 Agent 已生成评价回复建议')
+      notify(result.handoff_recommended ? '已生成草稿，建议人工复核这条评价' : '已生成评价回复建议')
     } catch (caught) {
-      notify(caught instanceof Error ? caught.message : '后端 Agent 暂时无法生成评价回复。')
+      notify(caught instanceof Error ? caught.message : '暂时无法生成评价回复。')
     } finally {
       setGenerating(false)
     }
   }
-  return <aside className="nc-panel nc-review-editor"><div className="nc-panel-heading"><h2>回复这条评论</h2><Icon name="chat" size={18} /></div><div className="nc-reply-context"><strong>{review.product}</strong><span>{review.rating <= 3 ? '建议先确认问题，再提供处理方式。' : '感谢客户反馈，回应具体建议。'}</span></div>{review.reply ? <div className="nc-published"><Badge>已回复 · 演示</Badge><p>{review.reply}</p><small>回复仅保存在当前浏览器。</small></div> : <><Button icon="file" className="nc-ai-generate" disabled={generating} onClick={() => void generate()}>{generating ? 'Agent 生成中…' : '生成回复建议'}</Button><label className="nc-field-label">回复内容<textarea aria-label="评论回复内容" value={draft} onChange={e => setDraft(e.target.value)} placeholder="认真回应客户的每一条反馈…" /></label><div className="nc-reply-note"><Icon name="shield" size={15} />公开回复中请勿包含客户订单号、联系方式等个人信息。</div><Button primary icon="send" className="nc-full-width" disabled={!draft.trim()} onClick={() => { update(d => ({ ...d, reviews: d.reviews.map(r => r.id === review.id ? { ...r, reply: draft.trim() } : r) })); notify('回复已保存到演示评论，未发布到平台') }}>发布回复（演示）</Button></>}</aside>
+  return <aside className="nc-panel nc-review-editor"><div className="nc-panel-heading"><h2>回复这条评论</h2><Icon name="chat" size={18} /></div><div className="nc-reply-context"><strong>{review.product}</strong></div>{review.reply ? <div className="nc-published"><Badge>已回复 · 演示</Badge><p>{review.reply}</p><small>回复仅保存在当前浏览器。</small></div> : <><Button icon="file" className="nc-ai-generate" disabled={generating} onClick={() => void generate()}>{generating ? '生成中…' : '生成回复建议'}</Button><label className="nc-field-label">回复内容<textarea aria-label="评论回复内容" value={draft} onChange={e => setDraft(e.target.value)} placeholder="认真回应客户的每一条反馈…" /></label><div className="nc-reply-note"><Icon name="shield" size={15} />公开回复中请勿包含客户订单号、联系方式等个人信息。</div><Button primary icon="send" className="nc-full-width" disabled={!draft.trim()} onClick={() => { update(d => ({ ...d, reviews: d.reviews.map(r => r.id === review.id ? { ...r, reply: draft.trim() } : r) })); notify('回复已保存到演示评论，未发布到平台') }}>发布回复（演示）</Button></>}</aside>
 }
 
 function Assistant() {
@@ -606,12 +710,12 @@ function Assistant() {
   const [tab, setTab] = useState('agents')
   const [configuration, setConfiguration] = useState<AgentConfiguration | null>(null)
   const [error, setError] = useState('')
-  const rows = [{ key: 'draft' as const, icon: 'file' as const, title: '回复建议', text: '在会话和评论中调用后端 Agent 生成草稿，由客服审核后发送。' }, { key: 'handoff' as const, icon: 'shield' as const, title: '复杂问题转人工', text: '退款争议、低置信度和情绪异常时由后端标记人工复核。' }, { key: 'translate' as const, icon: 'globe' as const, title: '多语言辅助', text: '后端识别客户语言并生成同语言回复建议。' }]
+  const rows = [{ key: 'draft' as const, icon: 'file' as const, title: '回复建议' }, { key: 'handoff' as const, icon: 'shield' as const, title: '复杂问题转人工' }, { key: 'translate' as const, icon: 'globe' as const, title: '多语言辅助' }]
   useEffect(() => {
     let active = true
     getAgentConfiguration()
       .then(value => { if (active) { setConfiguration(value); setError('') } })
-      .catch(caught => { if (active) setError(caught instanceof Error ? caught.message : '无法读取后端 Agent 配置。') })
+      .catch(caught => { if (active) setError(caught instanceof Error ? caught.message : '无法读取 Agent 配置。') })
     return () => { active = false }
   }, [])
   const saveSettings = async (values: Partial<Pick<AgentConfiguration, 'draft' | 'handoff' | 'translate' | 'tone' | 'cost_mode'>>) => {
@@ -642,22 +746,22 @@ function Assistant() {
       notify(caught instanceof Error ? caught.message : 'Agent 技能创建失败。')
     }
   }
-  if (error) return <><PageTitle title="Agent 管理" subtitle="读取和修改后端 Agent 运行配置。" /><section className="nc-panel"><Empty title="后端 Agent 配置暂不可用" text={error} /></section></>
-  if (!configuration) return <><PageTitle title="Agent 管理" subtitle="读取和修改后端 Agent 运行配置。" /><section className="nc-panel"><Empty title="正在读取 Agent 配置" text="请稍候…" /></section></>
+  if (error) return <><PageTitle title="Agent 管理" /><section className="nc-panel"><Empty title="Agent 配置暂不可用" text={error} /></section></>
+  if (!configuration) return <><PageTitle title="Agent 管理" /><section className="nc-panel"><Empty title="正在读取 Agent 配置" text="请稍候…" /></section></>
   const skills = configuration.skills
   const costLabels: Record<AgentCostMode, string> = { economy: '经济模式', balanced: '均衡模式', quality: '质量优先' }
   return <>
-    <PageTitle title="Agent 管理" subtitle="管理后端接待策略、服务风格、成本模式和可调用技能。">{tab === 'skills' && <Button primary icon="plus" onClick={() => void addSkill()}>创建技能</Button>}</PageTitle>
+    <PageTitle title="Agent 管理">{tab === 'skills' && <Button primary icon="plus" onClick={() => void addSkill()}>创建技能</Button>}</PageTitle>
     <div className="nc-toolbar nc-agent-toolbar"><Tabs items={[{ id: 'agents', label: 'Agent 管理' }, { id: 'skills', label: '技能管理', count: skills.length }]} value={tab} onChange={setTab} /><span className="nc-muted">配置保存在后端服务</span></div>
-    <ModuleStats items={[{ label: '自动接待店铺', value: data.stores.filter(store => store.ai).length, hint: '已启用智能接待策略', icon: 'store' }, { label: '已启用技能', value: skills.filter(skill => skill.enabled).length, hint: `共 ${skills.length} 项后端技能`, icon: 'bolt' }, { label: '待处理会话', value: data.messages.filter(message => message.status === 'open').length, hint: '可调用后端生成回复建议', icon: 'chat' }, { label: '默认语气', value: configuration.tone, hint: '由后端生成策略控制', icon: 'globe' }]} />
-    {tab === 'agents' ? <><section className="nc-panel nc-preferences"><h2>接待策略 <small>{rows.filter(row => configuration[row.key]).length}/{rows.length} 已启用</small></h2>{rows.map(r => <div className="nc-preference" key={r.key}><span className="nc-action-icon green"><Icon name={r.icon} /></span><div><h3>{r.title}</h3><p>{r.text}</p></div><Toggle value={configuration[r.key]} label={r.title} onChange={() => void saveSettings({ [r.key]: !configuration[r.key] })} /></div>)}<div className="nc-preference"><span className="nc-action-icon purple"><Icon name="chat" /></span><div><h3>服务风格</h3><p>后端生成会话与评价草稿时采用的默认表达风格。</p></div><select aria-label="默认品牌回复语气" value={configuration.tone} onChange={e => void saveSettings({ tone: e.target.value as AgentTone })}><option>亲切自然</option><option>简洁专业</option></select></div><div className="nc-preference"><span className="nc-action-icon purple"><Icon name="bolt" /></span><div><h3>成本控制</h3><p>后端生成策略使用的模型成本等级。</p></div><select aria-label="Agent 成本模式" value={configuration.cost_mode} onChange={e => void saveSettings({ cost_mode: e.target.value as AgentCostMode })}>{(Object.keys(costLabels) as AgentCostMode[]).map(mode => <option value={mode} key={mode}>{costLabels[mode]}</option>)}</select></div></section><div className="nc-info-strip"><Icon name="shield" size={19} /><span>回复建议、转人工标记、语言辅助和技能开关均由后端 API 执行并持久化。</span></div></> : <section className="nc-skill-grid">{skills.map(skill => <article className="nc-panel nc-skill-card" key={skill.id}><div className="nc-skill-card-head"><span><Icon name={skill.type === '官方技能' ? 'shield' : 'bolt'} size={18} /></span><Badge tone={skill.type === '官方技能' ? 'gray' : 'orange'}>{skill.type}</Badge><Toggle value={skill.enabled} label={`${skill.title}启用状态`} onChange={() => void toggleSkill(skill)} /></div><h2>{skill.title}</h2><p>{skill.text}</p><footer><span><Icon name="link" size={13} />{skill.tools} 个工具</span><span>后端技能</span></footer></article>)}</section>}
+    <ModuleStats items={[{ label: '自动接待店铺', value: data.stores.filter(store => store.ai).length, hint: `共 ${data.stores.length} 家店铺`, icon: 'store' }, { label: '已启用技能', value: skills.filter(skill => skill.enabled).length, hint: `共 ${skills.length} 项技能`, icon: 'bolt' }, { label: '待处理会话', value: data.messages.filter(message => message.status === 'open').length, hint: '全部渠道', icon: 'chat' }, { label: '默认语气', value: configuration.tone, hint: '当前设置', icon: 'globe' }]} />
+    {tab === 'agents' ? <><section className="nc-panel nc-preferences"><h2>接待策略 <small>{rows.filter(row => configuration[row.key]).length}/{rows.length} 已启用</small></h2>{rows.map(r => <div className="nc-preference" key={r.key}><span className="nc-action-icon green"><Icon name={r.icon} /></span><div><h3>{r.title}</h3></div><Toggle value={configuration[r.key]} label={r.title} onChange={() => void saveSettings({ [r.key]: !configuration[r.key] })} /></div>)}<div className="nc-preference"><span className="nc-action-icon purple"><Icon name="chat" /></span><div><h3>服务风格</h3></div><select aria-label="默认品牌回复语气" value={configuration.tone} onChange={e => void saveSettings({ tone: e.target.value as AgentTone })}><option>亲切自然</option><option>简洁专业</option></select></div><div className="nc-preference"><span className="nc-action-icon purple"><Icon name="bolt" /></span><div><h3>成本控制</h3></div><select aria-label="Agent 成本模式" value={configuration.cost_mode} onChange={e => void saveSettings({ cost_mode: e.target.value as AgentCostMode })}>{(Object.keys(costLabels) as AgentCostMode[]).map(mode => <option value={mode} key={mode}>{costLabels[mode]}</option>)}</select></div></section></> : <section className="nc-skill-grid">{skills.map(skill => <article className="nc-panel nc-skill-card" key={skill.id}><div className="nc-skill-card-head"><span><Icon name={skill.type === '官方技能' ? 'shield' : 'bolt'} size={18} /></span><Badge tone={skill.type === '官方技能' ? 'gray' : 'orange'}>{skill.type}</Badge><Toggle value={skill.enabled} label={`${skill.title}启用状态`} onChange={() => void toggleSkill(skill)} /></div><h2>{skill.title}</h2><p>{skill.text}</p><footer><span><Icon name="link" size={13} />{skill.tools} 个工具</span><span>后端技能</span></footer></article>)}</section>}
   </>
 }
 
 function ModalHost({ modal, close, reset }: { modal: Modal; close: () => void; reset: () => void }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => { const d = ref.current; d?.showModal(); return () => d?.close() }, [])
-  return <dialog className="nc-dialog" ref={ref} aria-labelledby="nc-modal-title" onCancel={close} onClick={e => { if (e.target === ref.current) { const r = ref.current.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close() } }}><div className="nc-dialog-inner"><button className="nc-icon-btn nc-dialog-close" aria-label="关闭弹窗" onClick={close}><Icon name="close" /></button>{modal.type === 'store' ? <ConnectStore close={close} /> : modal.type === 'mail' ? <ConnectMailbox close={close} /> : modal.type === 'mail-sync' ? <StartMailboxSync id={modal.id} close={close} /> : modal.type === 'detail' ? <StoreDetail id={modal.id} close={close} /> : modal.type === 'settings' ? <><span className="nc-modal-icon"><Icon name="settings" size={27} /></span><h2 id="nc-modal-title">工作空间设置</h2><p className="nc-modal-description">NOVA AI 客服空间</p><div className="nc-details"><div><span>当前角色</span><strong>空间所有者</strong></div><div><span>数据存储</span><strong>后端服务 + 本机邮件缓存</strong></div><div><span>服务时区</span><strong>Asia/Shanghai</strong></div></div><p className="nc-note">重置只清理当前浏览器界面状态，不会覆盖后端 Agent 配置。</p><Button icon="refresh" onClick={() => { reset(); close() }}>重置前端状态</Button></> : <><span className="nc-modal-icon"><Icon name="help" size={27} /></span><h2 id="nc-modal-title">从一条客户消息开始</h2><p className="nc-modal-description">客服会话、邮箱同步和 Agent 配置均由后端服务提供。</p><ol className="nc-guide"><li><strong>连接你的渠道</strong><p>在店铺管理中查看线上商城，再接入服务邮箱并关联店铺。</p></li><li><strong>进入统一收件箱</strong><p>筛选在线会话或邮件，调用后端 Agent 生成草稿并人工确认。</p></li><li><strong>回复客户邮件</strong><p>邮件回复通过已接入的 QQ SMTP 发送，不保存为前端演示回复。</p></li></ol><div className="nc-note">QQ 邮箱授权码只保留在当前页面内存，刷新或关闭页面后需重新输入；Agent 开关、语气、成本模式和技能保存在后端。</div><Button primary onClick={close}>开始使用</Button></>}</div></dialog>
+  return <dialog className="nc-dialog" ref={ref} aria-labelledby="nc-modal-title" onCancel={close} onClick={e => { if (e.target === ref.current) { const r = ref.current.getBoundingClientRect(); if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) close() } }}><div className="nc-dialog-inner"><button className="nc-icon-btn nc-dialog-close" aria-label="关闭弹窗" onClick={close}><Icon name="close" /></button>{modal.type === 'store' ? <ConnectStore close={close} /> : modal.type === 'mail' ? <ConnectMailbox close={close} /> : modal.type === 'mail-sync' ? <StartMailboxSync id={modal.id} close={close} /> : modal.type === 'detail' ? <StoreDetail id={modal.id} close={close} /> : modal.type === 'settings' ? <><span className="nc-modal-icon"><Icon name="settings" size={27} /></span><h2 id="nc-modal-title">工作空间设置</h2><p className="nc-modal-description">NOVA AI 客服空间</p><div className="nc-details"><div><span>当前角色</span><strong>空间所有者</strong></div><div><span>数据存储</span><strong>后端服务 + 本机邮件缓存</strong></div><div><span>服务时区</span><strong>Asia/Shanghai</strong></div></div><p className="nc-note">重置只清理当前浏览器界面状态。</p><Button icon="refresh" onClick={() => { reset(); close() }}>重置前端状态</Button></> : <><span className="nc-modal-icon"><Icon name="help" size={27} /></span><h2 id="nc-modal-title">从一条客户消息开始</h2><ol className="nc-guide"><li><strong>连接你的渠道</strong><p>在店铺管理中查看线上商城，再接入服务邮箱并关联店铺。</p></li><li><strong>进入统一收件箱</strong><p>筛选在线会话或邮件，生成草稿并人工确认。</p></li><li><strong>回复客户邮件</strong><p>邮件回复通过已接入的 QQ SMTP 发送，不保存为前端演示回复。</p></li></ol><div className="nc-note">QQ 邮箱授权码只保留在当前页面内存，刷新或关闭页面后需重新输入。</div><Button primary onClick={close}>开始使用</Button></>}</div></dialog>
 }
 
 function ConnectStore({ close }: { close: () => void }) {
@@ -673,7 +777,9 @@ function ConnectStore({ close }: { close: () => void }) {
 }
 
 function ConnectMailbox({ close }: { close: () => void }) {
-  const { data, update, notify, scope, startMailboxSync } = useConsole()
+  const { data, update, notify, scope, startMailboxSync, importMailboxBacklog } = useConsole()
+  const [backfill, setBackfill] = useState(false)
+  const [hosted, setHosted] = useState(false)
   const [provider, setProvider] = useState('QQ 邮箱')
   const [email, setEmail] = useState('')
   const [storeId, setStoreId] = useState(scope === 'all' ? data.stores[0]?.id || '' : scope)
@@ -697,9 +803,18 @@ function ConnectMailbox({ close }: { close: () => void }) {
       try {
         const result = await testQQMailbox(normalizedEmail, authorizationCode.trim())
         const mailboxId = uid()
-        update(current => ({ ...current, mailboxes: [...current.mailboxes, { id: mailboxId, email: normalizedEmail, provider, storeId, enabled: true, connection: 'imap-verified', messages: result.messages, unread: result.unread, lastUid: result.last_uid }] }))
-        startMailboxSync(mailboxId, normalizedEmail, storeId, authorizationCode.trim(), result.last_uid)
-        notify(`QQ 邮箱已接入并开启自动同步：共 ${result.messages} 封，未读 ${result.unread} 封`)
+        const account = { id: mailboxId, email: normalizedEmail, provider, storeId, enabled: true, connection: 'imap-verified' as const, messages: result.messages, unread: result.unread, lastUid: result.last_uid }
+        await publishLocalMailboxAccounts([localMailboxAccount(account)])
+        update(current => ({ ...current, mailboxes: [...current.mailboxes, account] }))
+        const backlog = backfill ? await importMailboxBacklog(mailboxId, normalizedEmail, storeId, authorizationCode.trim()) : { added: 0, lastUid: result.last_uid }
+        if (hosted) {
+          await enableHostedMailbox(mailboxId, normalizedEmail, storeId, authorizationCode.trim(), backlog.lastUid)
+          notify('已开启托管同步：服务器每 60 秒收一次新邮件，关闭浏览器也会继续')
+          close()
+          return
+        }
+        startMailboxSync(mailboxId, normalizedEmail, storeId, authorizationCode.trim(), backlog.lastUid)
+        notify(backlog.added > 0 ? `QQ 邮箱已接入并开启自动同步：补导 ${backlog.added} 封最近邮件` : `QQ 邮箱已接入并开启自动同步：共 ${result.messages} 封，未读 ${result.unread} 封`)
         close()
       } catch (caught) {
         setError(caught instanceof Error ? caught.message : 'QQ 邮箱连接验证失败，请稍后重试。')
@@ -712,13 +827,15 @@ function ConnectMailbox({ close }: { close: () => void }) {
     notify('邮箱已加入演示空间，未连接真实邮件服务器')
     close()
   }
-  return <><span className="nc-modal-icon"><Icon name="mail" size={27} /></span><h2 id="nc-modal-title">接入服务邮箱</h2><p className="nc-modal-description">QQ 邮箱支持真实 IMAP 登录验证与当前页面内自动同步；其他服务商仍为演示接入。</p><form onSubmit={submit}><label className="nc-field-label">邮箱服务<select value={provider} onChange={event => { setProvider(event.target.value); setError(''); setAuthorizationCode('') }}><option>QQ 邮箱</option><option>Google Workspace</option><option>Microsoft 365</option><option>IMAP / SMTP</option></select></label><label className="nc-field-label">邮箱地址<input type="email" required placeholder={isQQ ? '你的QQ号@qq.com' : 'support@your-brand.com'} value={email} onChange={event => { setEmail(event.target.value); setError('') }} /></label>{isQQ && <label className="nc-field-label">QQ 邮箱授权码<input type="password" required autoComplete="off" maxLength={128} placeholder="不是 QQ 登录密码" value={authorizationCode} onChange={event => { setAuthorizationCode(event.target.value); setError('') }} /></label>}<label className="nc-field-label">关联店铺<select required value={storeId} onChange={event => setStoreId(event.target.value)}>{data.stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>{provider === 'IMAP / SMTP' && <div className="nc-form-grid"><label className="nc-field-label">IMAP 服务器<input required placeholder="imap.example.com" value={host} onChange={event => setHost(event.target.value)} /></label><label className="nc-field-label">SSL 端口<input required type="number" min="1" max="65535" value={port} onChange={event => setPort(event.target.value)} /></label></div>}<div className="nc-note"><Icon name="shield" size={16} />{isQQ ? '请先在 QQ 邮箱开启 IMAP/SMTP 并生成授权码。授权码只保留在当前页面内存中；系统每 60 秒读取新增邮件并加入客服会话，刷新或关闭页面后即失效。' : provider === 'IMAP / SMTP' ? '当前仅保存演示配置，不收集密码，也不会连接邮件服务器。' : '当前为模拟 OAuth 授权，不会读取或发送真实邮件。'}</div>{error && <p role="alert" className="nc-error">{error}</p>}<Button primary type="submit" className="nc-full-width" icon="link" disabled={connecting}>{isQQ ? connecting ? '正在验证 QQ 邮箱…' : '验证并开启自动同步' : provider === 'IMAP / SMTP' ? '保存演示配置' : '模拟授权并接入'}</Button></form></>
+  return <><span className="nc-modal-icon"><Icon name="mail" size={27} /></span><h2 id="nc-modal-title">接入服务邮箱</h2><p className="nc-modal-description">QQ 邮箱支持真实 IMAP 登录验证与当前页面内自动同步；其他服务商仍为演示接入。</p><form onSubmit={submit}><label className="nc-field-label">邮箱服务<select value={provider} onChange={event => { setProvider(event.target.value); setError(''); setAuthorizationCode('') }}><option>QQ 邮箱</option><option>Google Workspace</option><option>Microsoft 365</option><option>IMAP / SMTP</option></select></label><label className="nc-field-label">邮箱地址<input type="email" required placeholder={isQQ ? '你的QQ号@qq.com' : 'support@your-brand.com'} value={email} onChange={event => { setEmail(event.target.value); setError('') }} /></label>{isQQ && <label className="nc-field-label">QQ 邮箱授权码<input type="password" required autoComplete="off" maxLength={128} placeholder="不是 QQ 登录密码" value={authorizationCode} onChange={event => { setAuthorizationCode(event.target.value); setError('') }} /></label>}<label className="nc-field-label">关联店铺<select required value={storeId} onChange={event => setStoreId(event.target.value)}>{data.stores.map(store => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>{provider === 'IMAP / SMTP' && <div className="nc-form-grid"><label className="nc-field-label">IMAP 服务器<input required placeholder="imap.example.com" value={host} onChange={event => setHost(event.target.value)} /></label><label className="nc-field-label">SSL 端口<input required type="number" min="1" max="65535" value={port} onChange={event => setPort(event.target.value)} /></label></div>}{isQQ && <label className="nc-field-check"><input type="checkbox" checked={backfill} onChange={event => setBackfill(event.target.checked)} />接入后先补导最近 {BACKFILL_LIMIT} 封客户邮件</label>}{isQQ && <label className="nc-field-check"><input type="checkbox" checked={hosted} onChange={event => setHosted(event.target.checked)} />托管同步：服务器加密保存授权码，关闭浏览器后继续收信</label>}<div className="nc-note"><Icon name="shield" size={16} />{isQQ ? '请先在 QQ 邮箱开启 IMAP/SMTP 并生成授权码。授权码只保留在当前页面内存中；系统每 60 秒读取新增邮件并加入客服会话，刷新或关闭页面后即失效。' : provider === 'IMAP / SMTP' ? '当前仅保存演示配置，不收集密码，也不会连接邮件服务器。' : '当前为模拟 OAuth 授权，不会读取或发送真实邮件。'}</div>{error && <p role="alert" className="nc-error">{error}</p>}<Button primary type="submit" className="nc-full-width" icon="link" disabled={connecting}>{isQQ ? connecting ? '正在验证 QQ 邮箱…' : '验证并开启自动同步' : provider === 'IMAP / SMTP' ? '保存演示配置' : '模拟授权并接入'}</Button></form></>
 }
 
 function StartMailboxSync({ id, close }: { id: string; close: () => void }) {
-  const { data, update, notify, startMailboxSync } = useConsole()
+  const { data, update, notify, startMailboxSync, stopMailboxSync, importMailboxBacklog } = useConsole()
   const mailbox = data.mailboxes.find(item => item.id === id)
   const [authorizationCode, setAuthorizationCode] = useState('')
+  const [backfill, setBackfill] = useState(false)
+  const [hosted, setHosted] = useState(false)
   const [connecting, setConnecting] = useState(false)
   const [error, setError] = useState('')
   if (!mailbox) return <><h2 id="nc-modal-title">邮箱不存在</h2><Button onClick={close}>关闭</Button></>
@@ -729,9 +846,28 @@ function StartMailboxSync({ id, close }: { id: string; close: () => void }) {
     setError('')
     try {
       const result = await testQQMailbox(mailbox.email, authorizationCode.trim())
-      update(current => ({ ...current, mailboxes: current.mailboxes.map(item => item.id === id ? { ...item, enabled: true, connection: 'imap-verified', messages: result.messages, unread: result.unread, lastUid: result.last_uid } : item) }))
-      startMailboxSync(id, mailbox.email, mailbox.storeId, authorizationCode.trim(), result.last_uid)
-      notify('QQ 邮箱自动同步已开启，将每 60 秒检查一次新增邮件')
+      await publishLocalMailboxAccounts([localMailboxAccount({ ...mailbox, enabled: true, connection: 'imap-verified' })])
+      // 续传：优先从上次真正同步到的 UID 继续，而不是直接跳到"当前最新"，
+      // 否则停用同步期间的邮件会被永久跳过。
+      const storedUid = mailbox.lastUid ?? 0
+      let resumeUid = storedUid > 0 ? Math.min(storedUid, result.last_uid) : result.last_uid
+      let imported = 0
+      if (backfill) {
+        const backlog = await importMailboxBacklog(id, mailbox.email, mailbox.storeId, authorizationCode.trim())
+        imported = backlog.added
+        resumeUid = backlog.lastUid
+      }
+      if (hosted) {
+        await enableHostedMailbox(id, mailbox.email, mailbox.storeId, authorizationCode.trim(), resumeUid)
+        stopMailboxSync(id)
+        update(current => ({ ...current, mailboxes: current.mailboxes.map(item => item.id === id ? { ...item, enabled: true, connection: 'imap-verified', messages: Math.max(item.messages ?? 0, result.messages), unread: Math.max(item.unread ?? 0, result.unread), lastUid: Math.max(item.lastUid ?? 0, resumeUid) } : item) }))
+        notify(imported > 0 ? `已开启托管同步，并补导 ${imported} 封最近邮件` : '已开启托管同步：服务器每 60 秒收一次新邮件，关闭浏览器也会继续')
+        close()
+        return
+      }
+      update(current => ({ ...current, mailboxes: current.mailboxes.map(item => item.id === id ? { ...item, enabled: true, connection: 'imap-verified', messages: Math.max(item.messages ?? 0, result.messages), unread: Math.max(item.unread ?? 0, result.unread), lastUid: Math.max(item.lastUid ?? 0, resumeUid) } : item) }))
+      startMailboxSync(id, mailbox.email, mailbox.storeId, authorizationCode.trim(), resumeUid)
+      notify(imported > 0 ? `QQ 邮箱同步已开启，补导 ${imported} 封最近邮件` : 'QQ 邮箱自动同步已开启，将每 60 秒检查一次新增邮件')
       close()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'QQ 邮箱连接验证失败，请稍后重试。')
@@ -739,7 +875,7 @@ function StartMailboxSync({ id, close }: { id: string; close: () => void }) {
       setConnecting(false)
     }
   }
-  return <><span className="nc-modal-icon"><Icon name="refresh" size={27} /></span><h2 id="nc-modal-title">启动 QQ 邮箱同步</h2><p className="nc-modal-description">{mailbox.email}</p><form onSubmit={submit}><label className="nc-field-label">QQ 邮箱授权码<input autoFocus type="password" required autoComplete="off" maxLength={128} placeholder="不是 QQ 登录密码" value={authorizationCode} onChange={event => { setAuthorizationCode(event.target.value); setError('') }} /></label><div className="nc-note"><Icon name="shield" size={16} />授权码仅保留在当前页面内存，不写入浏览器存储；刷新或关闭页面会自动停止同步。</div>{error && <p role="alert" className="nc-error">{error}</p>}<Button primary type="submit" className="nc-full-width" icon="refresh" disabled={connecting}>{connecting ? '正在验证并启动…' : '验证并启动同步'}</Button></form></>
+  return <><span className="nc-modal-icon"><Icon name="refresh" size={27} /></span><h2 id="nc-modal-title">启动 QQ 邮箱同步</h2><p className="nc-modal-description">{mailbox.email}</p><form onSubmit={submit}><label className="nc-field-label">QQ 邮箱授权码<input autoFocus type="password" required autoComplete="off" maxLength={128} placeholder="不是 QQ 登录密码" value={authorizationCode} onChange={event => { setAuthorizationCode(event.target.value); setError('') }} /></label><label className="nc-field-check"><input type="checkbox" checked={backfill} onChange={event => setBackfill(event.target.checked)} />同时补导最近 {BACKFILL_LIMIT} 封客户邮件</label><label className="nc-field-check"><input type="checkbox" checked={hosted} onChange={event => setHosted(event.target.checked)} />托管同步：服务器加密保存授权码，关闭浏览器后继续收信</label><div className="nc-note"><Icon name="shield" size={16} />授权码仅保留在当前页面内存，不写入浏览器存储；刷新或关闭页面会自动停止同步。</div>{error && <p role="alert" className="nc-error">{error}</p>}<Button primary type="submit" className="nc-full-width" icon="refresh" disabled={connecting}>{connecting ? '正在验证并启动…' : '验证并启动同步'}</Button></form></>
 }
 
 function StoreDetail({ id, close }: { id: string; close: () => void }) {

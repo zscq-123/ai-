@@ -1,4 +1,4 @@
-const baseUrl = import.meta.env.VITE_COMMERCE_API_URL ?? 'http://localhost:8080'
+const baseUrl = (import.meta.env.VITE_COMMERCE_API_URL ?? '').replace(/\/$/, '')
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = localStorage.getItem('commerce_access_token')

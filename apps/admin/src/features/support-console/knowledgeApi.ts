@@ -33,7 +33,7 @@ export type ConnectedKnowledgeItem = {
   updated_at: string
 }
 
-const aiServiceUrl = (import.meta.env.VITE_AI_SERVICE_URL || 'http://127.0.0.1:8000').replace(/\/$/, '')
+const aiServiceUrl = (import.meta.env.VITE_AI_SERVICE_URL || '/api/ai').replace(/\/$/, '')
 
 async function payload<T>(response: Response, fallback: string): Promise<T> {
   const body = await response.json().catch(() => null) as { detail?: string } | T | null
